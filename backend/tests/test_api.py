@@ -2,10 +2,10 @@ from fastapi.testclient import TestClient
 
 from app.database import engine
 from app.main import app
-from app.models import Base
+from app.models import Base\nfrom app.database import initialize_database
 
 # CI uses an isolated SQLite database. Production schema is managed by Alembic.
-Base.metadata.create_all(bind=engine)
+Base.metadata.create_all(bind=engine)\ninitialize_database()
 
 
 def test_health_endpoint():
