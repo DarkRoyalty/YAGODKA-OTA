@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.database import SessionLocal, engine, initialize_database
 from app.main import app
-from app.manifest_signing import verify_manifest_signature
+from app.manifest_signing import canonical_manifest, verify_manifest_signature
 from app.models import Base, Build, ChannelRecord, Publication
 
 Base.metadata.create_all(bind=engine)
@@ -56,6 +56,7 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
         assert envelope["key_id"] == "test-key-1"
         assert envelope["payload"]["version_code"] == 204
         assert envelope["payload"]["download_path"] == "/api/v1/artifacts/manifest-build/download"
+        assert base64.b64decode(envelope["signed_payload_b64"]) == canonical_manifest(envelope["payload"])
         assert verify_manifest_signature(
             envelope["payload"], envelope["signature"],
             base64.b64encode(public_raw).decode("ascii"),
