@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState, RolloutTelemetry
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
@@ -646,10 +646,28 @@ def rollback_channel_rollout(channel_id: str, user: AdminUser = Depends(require_
 
 
 @app.post("/api/v1/telemetry/rollout", status_code=202)
-def record_rollout_telemetry(payload: RolloutTelemetryRequest, db: Session = Depends(get_db)):
+def record_rollout_telemetry(payload: RolloutTelemetryRequest, request: Request, db: Session = Depends(get_db)):
     secret = os.getenv("OTA_TELEMETRY_HASH_KEY", "").strip()
     if len(secret) < 32:
         raise HTTPException(status_code=503, detail="Rollout telemetry is not configured")
+    client_ip = request.client.host if request.client else "unknown"
+    rate_key = "telemetry:" + hmac.new(secret.encode("utf-8"), client_ip.encode("utf-8"), hashlib.sha256).hexdigest()
+    now = datetime.now(timezone.utc)
+    rate_limit = db.get(LoginRateLimit, rate_key)
+    if rate_limit is None:
+        rate_limit = LoginRateLimit(key=rate_key, window_started_at=now, attempts=0, blocked_until=None)
+        db.add(rate_limit)
+        db.flush()
+    window_started = rate_limit.window_started_at
+    if window_started.tzinfo is None:
+        window_started = window_started.replace(tzinfo=timezone.utc)
+    if window_started < now - __import__("datetime").timedelta(minutes=1):
+        rate_limit.window_started_at = now
+        rate_limit.attempts = 0
+    if rate_limit.attempts >= 120:
+        raise HTTPException(status_code=429, detail="Rollout telemetry rate limit exceeded")
+    rate_limit.attempts += 1
+    db.commit()
     try:
         install_uuid = uuid.UUID(payload.install_id)
     except (ValueError, AttributeError):
