@@ -114,7 +114,8 @@ def delete_file(storage_key: str | Path | None) -> None:
         else:
             client, bucket = _s3_client()
             client.delete_object(Bucket=bucket, Key=key)
-    except (OSError, ValueError, RuntimeError):
+    except Exception:
+        # Cleanup must never mask the original registry or upload failure.
         pass
 
 
