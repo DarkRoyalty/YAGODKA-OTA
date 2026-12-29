@@ -73,7 +73,7 @@ def _check_login_limit(db: Session, key: str) -> LoginRateLimit:
     return row
 
 
-def login_admin(db: Session, request: Request, response: Response, username: str, password: str) -> dict:
+def login_admin(db: Session, request: Request, response: Response, username: str, password: str, totp_code: str | None = None) -> dict:
     key = _client_key(request)
     limit = _check_login_limit(db, key)
     user = db.query(AdminUser).filter(AdminUser.username == username.strip().lower()).first()
@@ -85,6 +85,19 @@ def login_admin(db: Session, request: Request, response: Response, username: str
         _audit(db, username.strip().lower()[:128] or "unknown", "auth.login_failed", key, "invalid credentials")
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    if user.totp_secret_encrypted:
+        from app.mfa import decrypt_totp_secret, verify_totp
+        try:
+            secret = decrypt_totp_secret(user.totp_secret_encrypted)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail="MFA verification is temporarily unavailable") from exc
+        if not totp_code or not verify_totp(secret, totp_code):
+            limit.attempts += 1
+            if limit.attempts >= 8:
+                limit.blocked_until = datetime.now(timezone.utc) + timedelta(minutes=15)
+            _audit(db, user.username, "auth.mfa_failed", user.id)
+            db.commit()
+            raise HTTPException(status_code=401, detail="MFA code required or invalid")
     limit.attempts = 0
     limit.blocked_until = None
     raw_session = secrets.token_urlsafe(48)
