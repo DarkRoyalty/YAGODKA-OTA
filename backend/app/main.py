@@ -259,6 +259,38 @@ def update_admin_account(admin_id: str, payload: AdminAccountUpdate,
     return {"id": target.id, "username": target.username, "role": target.role, "disabled": target.disabled}
 
 
+@app.get("/api/v1/audit")
+def list_audit_events(
+    actor: str | None = Query(default=None, min_length=1, max_length=128),
+    action: str | None = Query(default=None, min_length=1, max_length=64),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    _: AdminUser = Depends(current_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(AuditEvent)
+    if actor:
+        query = query.filter(AuditEvent.actor == actor)
+    if action:
+        query = query.filter(AuditEvent.action == action)
+    total = query.count()
+    events = query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).offset(offset).limit(limit).all()
+    return {
+        "items": [{
+            "id": event.id,
+            "actor": event.actor,
+            "action": event.action,
+            "target_type": event.target_type,
+            "target_id": event.target_id,
+            "details": event.details,
+            "created_at": event.created_at,
+        } for event in events],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @app.get("/api/v1/channels", response_model=list[Channel])
 def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
     records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
