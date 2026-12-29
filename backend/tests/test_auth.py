@@ -99,3 +99,39 @@ def test_last_owner_cannot_be_demoted():
                                headers={"X-CSRF-Token": login.json()["csrf_token"]},
                                json={"role": "viewer"})
     assert response.status_code == 409
+
+
+def test_owner_can_list_and_disable_admin_and_revoke_sessions():
+    owner = "auth-account-owner"
+    target = "auth-account-target"
+    _create_admin(owner, "owner")
+    _create_admin(target, "admin")
+    with TestClient(app) as owner_client:
+        owner_login = owner_client.post("/api/v1/auth/login", json={"username": owner, "password": "correct horse battery staple"})
+        assert owner_login.status_code == 200
+        listed = owner_client.get("/api/v1/admins")
+        assert listed.status_code == 200
+        assert {item["username"] for item in listed.json()} >= {owner, target}
+        disabled = owner_client.patch(
+            f"/api/v1/admins/test-{target}",
+            headers={"X-CSRF-Token": owner_login.json()["csrf_token"]},
+            json={"disabled": True},
+        )
+        assert disabled.status_code == 200
+        assert disabled.json()["disabled"] is True
+    with SessionLocal() as db:
+        target_user = db.get(AdminUser, f"test-{target}")
+        assert target_user.disabled is True
+        assert db.query(AdminSession).filter(
+            AdminSession.admin_user_id == target_user.id,
+            AdminSession.revoked_at.is_(None),
+        ).count() == 0
+
+
+def test_non_owner_cannot_manage_admin_accounts():
+    username = "auth-account-admin"
+    _create_admin(username, "admin")
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        response = client.get("/api/v1/admins")
+    assert response.status_code == 403
