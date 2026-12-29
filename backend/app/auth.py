@@ -53,6 +53,10 @@ def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 def _check_login_limit(db: Session, key: str) -> LoginRateLimit:
     now = datetime.now(timezone.utc)
     row = db.get(LoginRateLimit, key)
