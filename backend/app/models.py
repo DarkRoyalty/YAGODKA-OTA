@@ -40,6 +40,23 @@ class RolloutState(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     updated_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    cohort_salt: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class RolloutTelemetry(Base):
+    __tablename__ = "rollout_telemetry"
+    __table_args__ = (
+        UniqueConstraint("install_hash", "artifact_id", "event", name="uq_rollout_telemetry_install_artifact_event"),
+        CheckConstraint("event IN ('downloaded', 'installed', 'failed')", name="ck_rollout_telemetry_event"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), nullable=False, index=True)
+    artifact_id: Mapped[str] = mapped_column(ForeignKey("builds.id"), nullable=False, index=True)
+    install_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    event: Mapped[str] = mapped_column(String(16), nullable=False)
+    failure_code: Mapped[str | None] = mapped_column(String(48))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class Build(Base):
