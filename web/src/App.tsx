@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 type Channel = { id: string; track: 'stable' | 'beta'; variant: 'akane' | 'vk-stock'; status: 'empty' | 'published'; current_build: null };
-const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+const API = import.meta.env.VITE_API_URL ?? '';
 const labels: Record<string, string> = { 'stable-akane': 'Stable · Akane', 'stable-vk-stock': 'Stable · VK Stock', 'beta-akane': 'Beta · Akane', 'beta-vk-stock': 'Beta · VK Stock' };
 
 export default function App() {
