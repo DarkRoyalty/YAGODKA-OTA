@@ -35,3 +35,30 @@ def test_build_registry_starts_empty():
         response = client.get("/api/v1/builds")
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_upload_is_disabled_without_server_secret(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "UPLOAD_TOKEN", "")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/builds",
+            data={"variant": "akane"},
+            files={"file": ("sample.apk", b"not-an-apk", "application/vnd.android.package-archive")},
+        )
+    assert response.status_code == 503
+
+
+def test_upload_rejects_invalid_token(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "UPLOAD_TOKEN", "test-only-secret")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/builds",
+            headers={"X-OTA-Upload-Token": "wrong-secret"},
+            data={"variant": "akane"},
+            files={"file": ("sample.apk", b"not-an-apk", "application/vnd.android.package-archive")},
+        )
+    assert response.status_code == 401
