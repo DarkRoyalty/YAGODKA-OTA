@@ -19,7 +19,7 @@ def upgrade() -> None:
         sa.Column("failure_code", sa.String(length=48), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("event IN ('downloaded', 'installed', 'failed')", name="ck_rollout_telemetry_event"),
-        sa.UniqueConstraint("install_hash", "artifact_id", "event", name="uq_rollout_telemetry_install_artifact_event"),
+        sa.UniqueConstraint("install_hash", "channel_id", "artifact_id", "event", name="uq_rollout_telemetry_install_channel_artifact_event"),
     )
     op.create_index("ix_rollout_telemetry_channel_id", "rollout_telemetry", ["channel_id"])
     op.create_index("ix_rollout_telemetry_artifact_id", "rollout_telemetry", ["artifact_id"])
