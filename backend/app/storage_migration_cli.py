@@ -72,6 +72,7 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
 
     temp_fd, temp_path = create_upload_temp()
     target_key = None
+    target_created = False
     source = None
     temp_fd_open = True
     try:
@@ -96,9 +97,11 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
                 raise RuntimeError("Target key already exists but does not match this registered artifact")
         else:
             target_key = commit_upload(temp_path, f"{build.id}.apk", provider=target_provider)
+            target_created = True
             if not _verify_artifact(target_key, build.sha256, build.size_bytes):
                 delete_file(target_key)
                 target_key = None
+                target_created = False
                 raise RuntimeError("Copied artifact failed destination SHA-256 or size verification")
 
         old_key = build.storage_key
@@ -119,8 +122,9 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
             db.commit()
         except Exception:
             db.rollback()
-            delete_file(target_key)
-            target_key = None
+            if target_created:
+                delete_file(target_key)
+                target_key = None
             raise
         return f"migrated:{old_key}->{build.storage_key}"
     finally:
