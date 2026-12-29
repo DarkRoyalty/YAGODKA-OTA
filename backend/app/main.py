@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -9,10 +10,18 @@ from sqlalchemy.orm import Session
 from app.database import get_db, initialize_database
 from app.models import ChannelRecord
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    initialize_database()
+    yield
+
+
 app = FastAPI(
     title="YAGODKA OTA API",
     version="0.2.0",
     description="Release control API for YAGODKA NEXT Android applications.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -33,11 +42,6 @@ class Channel(BaseModel):
     variant: Variant
     current_build: None = None
     status: Literal["empty", "published"] = "empty"
-
-
-@app.on_event("startup")
-def startup() -> None:
-    initialize_database()
 
 
 @app.get("/health")
