@@ -36,7 +36,9 @@ def test_login_cookie_session_csrf_and_logout():
             assert session.token_hash != cookie and len(session.token_hash) == 64
         me = client.get("/api/v1/auth/me")
         assert me.status_code == 200
-        logout = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": me.json()["csrf_token"]})
+        csrf = client.post("/api/v1/auth/csrf")
+        assert csrf.status_code == 200
+        logout = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf.json()["csrf_token"]})
         assert logout.status_code == 200
         assert client.get("/api/v1/auth/me").status_code == 401
 
