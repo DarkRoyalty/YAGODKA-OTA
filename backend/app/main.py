@@ -75,6 +75,11 @@ class RoleUpdate(BaseModel):
     role: Literal["owner", "admin", "viewer"]
 
 
+class AdminAccountUpdate(BaseModel):
+    role: Literal["owner", "admin", "viewer"] | None = None
+    disabled: bool | None = None
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "yagodka-ota-api"}
@@ -135,6 +140,56 @@ def update_admin_role(admin_id: str, payload: RoleUpdate,
     ))
     db.commit()
     return {"id": target.id, "username": target.username, "role": target.role}
+
+
+@app.get("/api/v1/admins")
+def list_admins(actor: AdminUser = Depends(require_owner), db: Session = Depends(get_db)):
+    users = db.query(AdminUser).order_by(AdminUser.username.asc()).all()
+    return [{
+        "id": item.id, "username": item.username, "role": item.role,
+        "disabled": item.disabled, "created_at": item.created_at,
+        "last_login_at": item.last_login_at,
+    } for item in users]
+
+
+@app.patch("/api/v1/admins/{admin_id}")
+def update_admin_account(admin_id: str, payload: AdminAccountUpdate,
+                         actor: AdminUser = Depends(require_owner),
+                         db: Session = Depends(get_db)):
+    target = db.get(AdminUser, admin_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Administrator not found")
+    if payload.role is None and payload.disabled is None:
+        raise HTTPException(status_code=422, detail="No account changes supplied")
+    next_role = payload.role if payload.role is not None else target.role
+    next_disabled = payload.disabled if payload.disabled is not None else target.disabled
+    if target.role == "owner" and (next_role != "owner" or next_disabled):
+        active_owners = db.query(AdminUser).filter(
+            AdminUser.role == "owner", AdminUser.disabled.is_(False)
+        ).count()
+        if active_owners <= 1:
+            raise HTTPException(status_code=409, detail="At least one active owner must remain")
+    changes = []
+    if next_role != target.role:
+        changes.append(f"role:{target.role}->{next_role}")
+        target.role = next_role
+    if next_disabled != target.disabled:
+        changes.append(f"disabled:{target.disabled}->{next_disabled}")
+        target.disabled = next_disabled
+        if next_disabled:
+            now = datetime.now(timezone.utc)
+            db.query(__import__("app.models", fromlist=["AdminSession"]).AdminSession).filter(
+                __import__("app.models", fromlist=["AdminSession"]).AdminSession.admin_user_id == target.id,
+                __import__("app.models", fromlist=["AdminSession"]).AdminSession.revoked_at.is_(None),
+            ).update({"revoked_at": now}, synchronize_session=False)
+    if changes:
+        db.add(AuditEvent(
+            id=str(uuid.uuid4()), actor=actor.username, action="admin.account_updated",
+            target_type="admin", target_id=target.id,
+            details=f"username={target.username}; " + "; ".join(changes),
+        ))
+        db.commit()
+    return {"id": target.id, "username": target.username, "role": target.role, "disabled": target.disabled}
 
 
 @app.get("/api/v1/channels", response_model=list[Channel])
