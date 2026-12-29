@@ -11,7 +11,7 @@ import secrets
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -85,11 +85,11 @@ class TotpCodeRequest(BaseModel):
 
 
 class RolloutTelemetryRequest(BaseModel):
-    install_id: str
-    channel_id: str
-    artifact_id: str
+    install_id: str = Field(min_length=36, max_length=36)
+    channel_id: str = Field(min_length=1, max_length=64)
+    artifact_id: str = Field(min_length=36, max_length=36)
     event: Literal["downloaded", "installed", "failed"]
-    failure_code: str | None = None
+    failure_code: str | None = Field(default=None, max_length=48)
 
 
 class RoleUpdate(BaseModel):
