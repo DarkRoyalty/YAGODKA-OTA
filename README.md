@@ -88,3 +88,17 @@ python -m app.manifest_keys
 ```
 
 Store the printed private-key base64 value only in the deployment secret `OTA_MANIFEST_PRIVATE_KEY_B64`. Pin the matching public-key base64 value in the Android updater, together with the configured `OTA_MANIFEST_KEY_ID`. Never commit the private key. The manifest endpoint fails closed with HTTP 503 when the signing key is absent or invalid. Key rotation requires shipping the new public key in an updater release before switching the server key ID.
+
+
+## Administrator two-factor authentication (TOTP)
+
+Administrators can enroll an authenticator app from the signed-in control panel. Enrollment is not active until a current six-digit code is confirmed. Once enabled, sign-in requires the password and a valid TOTP code. Enrollment, enablement, disablement, and failed MFA checks are recorded in the audit log.
+
+The server encrypts both pending and active TOTP secrets at rest using Fernet. Configure `OTA_TOTP_ENCRYPTION_KEY` as a deployment secret before enabling MFA. Generate a key locally with:
+
+```bash
+cd backend
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Store the output only in the deployment secret manager or protected environment configuration. Do not commit it, paste it into issue trackers, or reuse the Ed25519 manifest signing key. Keep a protected backup: losing this key makes existing encrypted MFA secrets unreadable. The API fails closed for MFA verification if the key is missing or invalid.
