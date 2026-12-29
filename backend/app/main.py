@@ -152,7 +152,7 @@ def auth_mfa_disable(payload: TotpCodeRequest, user: AdminUser = Depends(require
 
 @app.get("/api/v1/auth/me")
 def auth_me(user: AdminUser = Depends(current_admin)):
-    return {"id": user.id, "username": user.username, "role": user.role}
+    return {"id": user.id, "username": user.username, "role": user.role, "mfa_enabled": bool(user.totp_secret_encrypted)}
 
 
 @app.post("/api/v1/auth/csrf")
