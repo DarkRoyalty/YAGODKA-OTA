@@ -1,7 +1,11 @@
+"""Private immutable artifact storage with local and S3-compatible providers."""
 import os
 import tempfile
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
+
+_LOCAL_PREFIX = "local:"
+_S3_PREFIX = "s3:"
 
 
 def storage_root() -> Path:
@@ -16,14 +20,150 @@ def create_upload_temp() -> tuple[int, Path]:
     return fd, Path(name)
 
 
-def commit_upload(temp_path: Path, storage_name: str) -> Path:
-    destination = storage_root() / storage_name
-    os.replace(temp_path, destination)
-    return destination
+def _provider() -> str:
+    value = os.getenv("OTA_STORAGE_PROVIDER", "local").strip().lower()
+    if value not in {"local", "s3"}:
+        raise RuntimeError("OTA_STORAGE_PROVIDER must be either 'local' or 's3'")
+    return value
 
 
-def delete_file(path: Path) -> None:
+def _s3_config() -> dict:
+    bucket = os.getenv("OTA_S3_BUCKET", "").strip()
+    if not bucket:
+        raise RuntimeError("OTA_S3_BUCKET is required when S3 storage is enabled")
+    return {
+        "bucket": bucket,
+        "endpoint_url": os.getenv("OTA_S3_ENDPOINT_URL", "").strip() or None,
+        "region_name": os.getenv("OTA_S3_REGION", "us-east-1").strip(),
+        "aws_access_key_id": os.getenv("OTA_S3_ACCESS_KEY_ID", "").strip() or None,
+        "aws_secret_access_key": os.getenv("OTA_S3_SECRET_ACCESS_KEY", "").strip() or None,
+    }
+
+
+def _s3_client():
     try:
-        path.unlink(missing_ok=True)
-    except OSError:
+        import boto3
+        from botocore.config import Config
+    except ImportError as exc:
+        raise RuntimeError("S3 storage requires the boto3 dependency") from exc
+    config = _s3_config()
+    return boto3.client(
+        "s3",
+        endpoint_url=config["endpoint_url"],
+        region_name=config["region_name"],
+        aws_access_key_id=config["aws_access_key_id"],
+        aws_secret_access_key=config["aws_secret_access_key"],
+        config=Config(
+            s3={"addressing_style": "path" if os.getenv("OTA_S3_FORCE_PATH_STYLE", "false").lower() in {"1", "true", "yes"} else "auto"},
+            retries={"max_attempts": 4, "mode": "standard"},
+        ),
+    ), config["bucket"]
+
+
+def _safe_object_key(value: str) -> str:
+    key = value.strip().lstrip("/")
+    if not key or "\\" in key or any(part in {"", ".", ".."} for part in key.split("/")):
+        raise ValueError("Invalid artifact storage key")
+    if not key.lower().endswith(".apk"):
+        raise ValueError("Artifact storage key must end with .apk")
+    return key
+
+
+def commit_upload(temp_path: Path, storage_name: str) -> str:
+    name = _safe_object_key(storage_name)
+    provider = _provider()
+    if provider == "local":
+        destination = storage_root() / name
+        os.replace(temp_path, destination)
+        return _LOCAL_PREFIX + name
+
+    client, bucket = _s3_client()
+    prefix = os.getenv("OTA_S3_PREFIX", "yagodka-ota/artifacts").strip().strip("/")
+    object_key = f"{prefix}/{name}" if prefix else name
+    object_key = _safe_object_key(object_key)
+    client.upload_file(
+        str(temp_path), bucket, object_key,
+        ExtraArgs={"ContentType": "application/vnd.android.package-archive", "Metadata": {"immutable": "true"}},
+    )
+    return _S3_PREFIX + object_key
+
+
+def _decode_storage_key(storage_key: str) -> tuple[str, str]:
+    if storage_key.startswith(_S3_PREFIX):
+        return "s3", _safe_object_key(storage_key[len(_S3_PREFIX):])
+    if storage_key.startswith(_LOCAL_PREFIX):
+        return "local", _safe_object_key(storage_key[len(_LOCAL_PREFIX):])
+    # Backward compatibility for artifacts created before provider tags existed.
+    return "local", _safe_object_key(storage_key)
+
+
+def delete_file(storage_key: str | Path | None) -> None:
+    if storage_key is None:
+        return
+    try:
+        value = str(storage_key)
+        if value.endswith(".part") or value.startswith("/"):
+            Path(value).unlink(missing_ok=True)
+            return
+        provider, key = _decode_storage_key(value)
+        if provider == "local":
+            root = storage_root().resolve()
+            target = (root / key).resolve()
+            target.relative_to(root)
+            target.unlink(missing_ok=True)
+        else:
+            client, bucket = _s3_client()
+            client.delete_object(Bucket=bucket, Key=key)
+    except (OSError, ValueError, RuntimeError):
         pass
+
+
+def artifact_info(storage_key: str) -> tuple[bool, int | None]:
+    try:
+        provider, key = _decode_storage_key(storage_key)
+        if provider == "local":
+            root = storage_root().resolve()
+            target = (root / key).resolve()
+            target.relative_to(root)
+            if not target.is_file():
+                return False, None
+            return True, target.stat().st_size
+        client, bucket = _s3_client()
+        result = client.head_object(Bucket=bucket, Key=key)
+        return True, int(result.get("ContentLength", 0))
+    except Exception:
+        return False, None
+
+
+def open_artifact(storage_key: str):
+    provider, key = _decode_storage_key(storage_key)
+    if provider == "local":
+        root = storage_root().resolve()
+        target = (root / key).resolve()
+        target.relative_to(root)
+        if not target.is_file():
+            raise FileNotFoundError("Artifact file not found")
+        return "local", target, target.stat().st_size
+    client, bucket = _s3_client()
+    result = client.get_object(Bucket=bucket, Key=key)
+    return "s3", result["Body"], int(result.get("ContentLength", 0))
+
+
+def s3_status() -> dict:
+    config = _s3_config()
+    client, bucket = _s3_client()
+    client.head_bucket(Bucket=bucket)
+    return {
+        "provider": "s3",
+        "configured": True,
+        "connected": True,
+        "writable": None,
+        "available_bytes": None,
+        "total_bytes": None,
+        "artifact_count": None,
+        "stored_bytes": None,
+        "capacity_percent": None,
+        "bucket_label": "Private S3-compatible bucket",
+        "endpoint_configured": bool(config["endpoint_url"]),
+        "region": config["region_name"],
+    }
