@@ -2,7 +2,7 @@ import hashlib
 import os
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 import hmac
@@ -661,7 +661,7 @@ def record_rollout_telemetry(payload: RolloutTelemetryRequest, request: Request,
     window_started = rate_limit.window_started_at
     if window_started.tzinfo is None:
         window_started = window_started.replace(tzinfo=timezone.utc)
-    if window_started < now - __import__("datetime").timedelta(minutes=1):
+    if window_started < now - timedelta(minutes=1):
         rate_limit.window_started_at = now
         rate_limit.attempts = 0
     if rate_limit.attempts >= 120:
