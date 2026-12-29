@@ -1,0 +1,64 @@
+from fastapi.testclient import TestClient
+
+from app.auth import hash_password
+from app.database import SessionLocal, engine
+from app.main import app
+from app.models import AdminSession, AdminUser, Base
+
+Base.metadata.create_all(bind=engine)
+
+
+def _create_admin(username: str, role: str = "owner") -> None:
+    with SessionLocal() as db:
+        db.add(AdminUser(id=f"test-{username}", username=username, password_hash=hash_password("correct horse battery staple"), role=role, disabled=False))
+        db.commit()
+
+
+def test_password_hash_is_not_plaintext_and_verifies():
+    hashed = hash_password("correct horse battery staple")
+    assert hashed != "correct horse battery staple"
+    from app.auth import verify_password
+    assert verify_password(hashed, "correct horse battery staple")
+    assert not verify_password(hashed, "wrong password")
+
+
+def test_login_cookie_session_csrf_and_logout():
+    username = "auth-cookie-test"
+    _create_admin(username)
+    with TestClient(app) as client:
+        response = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        assert response.status_code == 200
+        assert response.json()["role"] == "owner"
+        cookie = response.cookies.get("yagodka_ota_session")
+        assert cookie and "httponly" in response.headers["set-cookie"].lower()
+        with SessionLocal() as db:
+            session = db.query(AdminSession).filter(AdminSession.admin_user_id == f"test-{username}").one()
+            assert session.token_hash != cookie and len(session.token_hash) == 64
+        me = client.get("/api/v1/auth/me")
+        assert me.status_code == 200
+        logout = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": me.json()["csrf_token"]})
+        assert logout.status_code == 200
+        assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_invalid_login_is_rejected():
+    with TestClient(app) as client:
+        response = client.post("/api/v1/auth/login", json={"username": "not-a-user", "password": "incorrect password"})
+    assert response.status_code == 401
+
+
+def test_upload_requires_authenticated_admin_and_csrf():
+    with TestClient(app) as client:
+        response = client.post("/api/v1/builds", data={"variant": "akane"}, files={"file": ("sample.apk", b"nope", "application/vnd.android.package-archive")})
+    assert response.status_code == 401
+
+
+def test_viewer_cannot_upload():
+    username = "auth-viewer-test"
+    _create_admin(username, "viewer")
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        assert login.status_code == 200
+        response = client.post("/api/v1/builds", headers={"X-CSRF-Token": login.json()["csrf_token"]},
+                               data={"variant": "akane"}, files={"file": ("sample.apk", b"nope", "application/vnd.android.package-archive")})
+    assert response.status_code == 403
