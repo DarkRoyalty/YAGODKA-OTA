@@ -65,3 +65,8 @@ python -m app.cli --username owner --role owner
 The command prompts for the password twice; passwords must be 12–256 characters and are hashed with Argon2id. Administrator roles are `owner`, `admin`, and `viewer`. Upload requires an authenticated owner/admin session plus a CSRF token. Sessions use random opaque cookies; only SHA-256 token hashes are stored in the database. Cookies are HttpOnly and SameSite=Lax, and Secure in production. Login attempts are throttled in the database. Set `OTA_ALLOWED_ORIGINS` to the exact HTTPS frontend origins before production deployment.
 
 The API exposes `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/csrf`, and `POST /api/v1/auth/logout`. The CSRF endpoint rotates and returns a token for the current session; the `/me` endpoint remains read-only. Owners can change administrator roles through the audited owner-only role endpoint; the API prevents demoting the last active owner. TOTP schema fields are reserved, but MFA enrollment and verification are not enabled yet.
+
+
+### Managing administrator accounts
+
+The owner can list accounts with `GET /api/v1/admins` and update a role or disable/enable an account with `PATCH /api/v1/admins/{admin_id}`. These mutation requests require the current session's `X-CSRF-Token`. Disabling an account revokes all of its active sessions. The API prevents demoting or disabling the last active owner. The dashboard exposes these controls only to owner accounts. Account provisioning remains a backend CLI operation; public registration is intentionally unavailable.
