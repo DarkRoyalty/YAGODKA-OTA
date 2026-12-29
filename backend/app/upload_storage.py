@@ -146,7 +146,14 @@ def open_artifact(storage_key: str):
             raise FileNotFoundError("Artifact file not found")
         return "local", target, target.stat().st_size
     client, bucket = _s3_client()
-    result = client.get_object(Bucket=bucket, Key=key)
+    try:
+        result = client.get_object(Bucket=bucket, Key=key)
+    except Exception as exc:
+        response = getattr(exc, "response", {})
+        error = response.get("Error", {}) if isinstance(response, dict) else {}
+        if str(error.get("Code", "")) in {"NoSuchKey", "NotFound", "404"}:
+            raise FileNotFoundError("Artifact object not found") from exc
+        raise
     return "s3", result["Body"], int(result.get("ContentLength", 0))
 
 
