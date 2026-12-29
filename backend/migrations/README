@@ -1,0 +1,5 @@
+Migration workflow:
+- Apply: alembic upgrade head
+- Roll back one revision: alembic downgrade -1
+- Generate after model changes: alembic revision --autogenerate -m "describe change"
+- Review generated migrations before applying them.
