@@ -1,5 +1,4 @@
 import hashlib
-import hmac
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -7,18 +6,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.apk_inspector import inspect_apk, verify_apk_signature
+from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AuditEvent, Build, ChannelRecord
+from app.models import AdminUser, AuditEvent, Build, ChannelRecord
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
 
-UPLOAD_TOKEN = os.getenv("OTA_UPLOAD_TOKEN", "")
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
@@ -29,19 +28,16 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="YAGODKA OTA API",
-    version="0.4.0",
-    description="Release control API for YAGODKA NEXT Android applications.",
-    lifespan=lifespan,
-)
-
+app = FastAPI(title="YAGODKA OTA API", version="0.5.0",
+              description="Release control API for YAGODKA NEXT Android applications.")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_credentials=False,
+    allow_origins=[value.strip() for value in os.getenv(
+        "OTA_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",") if value.strip()],
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-OTA-Upload-Token"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
 Variant = Literal["akane", "vk-stock"]
@@ -58,7 +54,6 @@ class Channel(BaseModel):
 
 class BuildSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: str
     version_name: str
     version_code: int
@@ -71,33 +66,49 @@ class BuildSummary(BaseModel):
     created_at: datetime
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "yagodka-ota-api"}
 
 
+@app.post("/api/v1/auth/login")
+def auth_login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    require_origin(request)
+    return login_admin(db, request, response, payload.username, payload.password)
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(request: Request, user: AdminUser = Depends(current_admin), db: Session = Depends(get_db)):
+    session = request.state.admin_session
+    csrf_token = __import__("secrets").token_urlsafe(32)
+    session.csrf_hash = _digest(csrf_token)
+    db.commit()
+    return {"id": user.id, "username": user.username, "role": user.role, "csrf_token": csrf_token}
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(request: Request, response: Response, user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
+    logout_admin(request, response, user, db)
+    return {"status": "logged_out"}
+
+
 @app.get("/api/v1/channels", response_model=list[Channel])
 def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
     records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
-    return [
-        Channel(
-            id=record.id,
-            track=record.track,
-            variant=record.variant,
-            current_build=None,
-            status="published" if record.current_build_id else "empty",
-        )
-        for record in records
-    ]
+    return [Channel(id=r.id, track=r.track, variant=r.variant, current_build=None,
+                    status="published" if r.current_build_id else "empty") for r in records]
 
 
 @app.get("/api/v1/builds", response_model=list[BuildSummary])
-def list_builds(
-    variant: Variant | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-) -> list[Build]:
+def list_builds(variant: Variant | None = Query(default=None),
+                limit: int = Query(default=50, ge=1, le=100),
+                offset: int = Query(default=0, ge=0),
+                db: Session = Depends(get_db)) -> list[Build]:
     query = db.query(Build)
     if variant is not None:
         query = query.filter(Build.variant == variant)
@@ -113,16 +124,8 @@ def get_build(build_id: str, db: Session = Depends(get_db)) -> Build:
 
 
 @app.post("/api/v1/builds", response_model=BuildSummary, status_code=201)
-async def upload_build(
-    variant: Variant = Form(...),
-    file: UploadFile = File(...),
-    x_ota_upload_token: str | None = Header(default=None, alias="X-OTA-Upload-Token"),
-    db: Session = Depends(get_db),
-) -> Build:
-    if not UPLOAD_TOKEN:
-        raise HTTPException(status_code=503, detail="APK upload is not configured")
-    if not x_ota_upload_token or not hmac.compare_digest(x_ota_upload_token, UPLOAD_TOKEN):
-        raise HTTPException(status_code=401, detail="Invalid upload credentials")
+async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...),
+                       user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)) -> Build:
     original_name = Path(file.filename or "upload.apk").name
     if not original_name.lower().endswith(".apk"):
         raise HTTPException(status_code=415, detail="Only .apk files are accepted")
@@ -142,13 +145,9 @@ async def upload_build(
                 output.write(chunk)
         if size == 0:
             raise HTTPException(status_code=400, detail="Uploaded APK is empty")
-
         try:
             metadata = inspect_apk(temp_path)
-            verified_certificate = verify_apk_signature(
-                temp_path,
-                os.getenv("APK_APKSIGNER_PATH", "apksigner"),
-            )
+            verified_certificate = verify_apk_signature(temp_path, os.getenv("APK_APKSIGNER_PATH", "apksigner"))
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
@@ -162,39 +161,22 @@ async def upload_build(
             raise HTTPException(status_code=503, detail=f"Release trust configuration is missing for {variant}")
         if metadata.package_id != expected_package:
             raise HTTPException(status_code=422, detail="APK package ID does not match the selected variant")
-        if verified_certificate != metadata.certificate_sha256:
-            raise HTTPException(status_code=422, detail="APK signer differs between independent inspectors")
-        if verified_certificate != trusted_certificate:
-            raise HTTPException(status_code=422, detail="APK signer is not in the trusted certificate allowlist")
+        if verified_certificate != metadata.certificate_sha256 or verified_certificate != trusted_certificate:
+            raise HTTPException(status_code=422, detail="APK signer does not match the trusted certificate")
 
         sha256 = digest.hexdigest()
         if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
             raise HTTPException(status_code=409, detail="This APK artifact is already registered")
-
         build_id = str(uuid.uuid4())
-        storage_name = f"{build_id}.apk"
-        stored_path = commit_upload(temp_path, storage_name)
-        build = Build(
-            id=build_id,
-            version_name=metadata.version_name,
-            version_code=metadata.version_code,
-            variant=variant,
-            package_id=metadata.package_id,
-            file_name=original_name[:255],
-            storage_key=storage_name,
-            size_bytes=size,
-            sha256=sha256,
-            signing_certificate_sha256=verified_certificate,
-        )
+        stored_path = commit_upload(temp_path, f"{build_id}.apk")
+        build = Build(id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
+                      variant=variant, package_id=metadata.package_id, file_name=original_name[:255],
+                      storage_key=f"{build_id}.apk", size_bytes=size, sha256=sha256,
+                      signing_certificate_sha256=verified_certificate)
         db.add(build)
-        db.add(AuditEvent(
-            id=str(uuid.uuid4()),
-            actor="upload-token",
-            action="artifact.uploaded",
-            target_type="build",
-            target_id=build_id,
-            details=f"variant={variant}; sha256={sha256}; size_bytes={size}",
-        ))
+        db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="artifact.uploaded",
+                          target_type="build", target_id=build_id,
+                          details=f"variant={variant}; sha256={sha256}; size_bytes={size}"))
         try:
             db.commit()
         except IntegrityError as exc:
@@ -210,9 +192,6 @@ async def upload_build(
 
 @app.get("/api/v1/meta")
 def metadata() -> dict[str, str]:
-    return {
-        "service": "YAGODKA OTA",
-        "api_version": "v1",
-        "server_time": datetime.now(timezone.utc).isoformat(),
-        "environment": os.getenv("APP_ENV", "development"),
-    }
+    return {"service": "YAGODKA OTA", "api_version": "v1",
+            "server_time": datetime.now(timezone.utc).isoformat(),
+            "environment": os.getenv("APP_ENV", "development")}
