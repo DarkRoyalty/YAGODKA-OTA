@@ -128,3 +128,12 @@ A published artifact can be released gradually per channel. Start a rollout at *
 The dashboard can pause or resume a rollout, advance one stage at a time, or stop and roll the channel pointer back to the previous publication. A normal channel rollback also marks an active rollout as rolled back. Rollout start requires the selected artifact to already be published to that channel and to pass the existing readiness checks.
 
 **Important integration boundary:** this repository currently publishes signed rollout metadata, but the Android updater must still implement stable device bucketing and honor the percentage/stage before staged delivery is enforced on devices. Until that client integration is shipped, the percentage is an administrative release plan, not a server-enforced audience filter. No installation-success, crash-rate or device telemetry is currently connected, so automatic health-based progression is intentionally not claimed; progression and pause are manual.
+
+
+### Rollout telemetry and automatic pause
+
+The Android updater can report `downloaded`, `installed` and `failed` events to `POST /api/v1/telemetry/rollout`. It sends a random installation UUID, artifact ID, event and optional short failure code. The API stores only an HMAC-SHA256 hash of that installation UUID; the raw identifier is not persisted. The HMAC key is supplied as `OTA_TELEMETRY_HASH_KEY` (minimum 32 characters) and must be kept in the deployment secret store. Repeated reports for the same installation, artifact and event are deduplicated.
+
+The authenticated channel metrics endpoint is `GET /api/v1/channels/{channel_id}/rollout/metrics`. It reports unique installations, downloads, successful installs, failures and the failure rate for the current rollout artifact. Configure automatic pause with `OTA_ROLLOUT_AUTO_PAUSE_FAILURE_RATE` (default 0.10) and `OTA_ROLLOUT_AUTO_PAUSE_MIN_SAMPLE` (default 20). Once the minimum completed-install sample is reached, a failure rate at or above the threshold automatically pauses an active rollout and writes a system audit event. It never automatically rolls back an artifact.
+
+Telemetry is optional until the Android updater sends events. Without `OTA_TELEMETRY_HASH_KEY`, the ingestion endpoint fails closed with HTTP 503; rollout control and signed manifests remain available.
