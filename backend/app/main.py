@@ -101,7 +101,7 @@ def auth_login(payload: LoginRequest, request: Request, response: Response, db: 
 
 
 @app.post("/api/v1/auth/mfa/enroll")
-def auth_mfa_enroll(user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
+def auth_mfa_enroll(response: Response, user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
     if user.totp_secret_encrypted:
         raise HTTPException(status_code=409, detail="MFA is already enabled")
     secret = generate_totp_secret()
@@ -111,6 +111,8 @@ def auth_mfa_enroll(user: AdminUser = Depends(require_csrf), db: Session = Depen
         raise HTTPException(status_code=503, detail="MFA encryption is not configured") from exc
     db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="auth.mfa_enrollment_started", target_type="admin", target_id=user.id))
     db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {"secret": secret, "otpauth_uri": make_totp_uri(secret, user.username)}
 
 
