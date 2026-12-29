@@ -7,7 +7,8 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 - FastAPI backend and React + TypeScript administration dashboard.
 - PostgreSQL persistence with SQLAlchemy and Alembic migrations.
 - Four seeded release channels: stable/beta × akane/vk-stock.
-- Read-only APK registry endpoints with filtering and pagination.
+- APK registry endpoints with filtering and pagination.
+- Authenticated, filterable and paginated audit history API and dashboard activity views.
 - Private local artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
 - APK archive/manifest inspection, version metadata extraction, SHA-256 calculation, Android `apksigner verify` cryptographic verification and trusted per-variant package/certificate allowlists.
 - CI checks backend migrations/tests, frontend production build and the API Docker image.\n- Ed25519-signed per-channel update manifests and immutable APK download endpoints.
@@ -21,7 +22,7 @@ APK import requires an authenticated `owner` or `admin` session and a valid CSRF
 - `beta-akane`
 - `beta-vk-stock`
 
-Publication is a separate audited action (not implemented yet). Rollback will move a channel pointer to an earlier artifact.
+Publication is a separate audited action. Rollback moves a channel pointer to an earlier immutable artifact; both operations create audit events.
 
 ## Local deployment
 
@@ -38,7 +39,7 @@ The APK volume is private and is not served as a public static directory. Databa
 - SHA-256 identifies the exact uploaded bytes; it does not establish publisher identity.
 - APK imports are rejected unless Android `apksigner verify` succeeds and both the package ID and signer SHA-256 match the selected variant's configured allowlist. The API container must have Android SDK Build Tools (`apksigner`) installed and reachable via `APK_APKSIGNER_PATH`. Missing tool/configuration fails closed. Configure `OTA_PACKAGE_ID_AKANE`, `OTA_PACKAGE_ID_VK_STOCK`, `OTA_CERT_SHA256_AKANE` and `OTA_CERT_SHA256_VK_STOCK` through deployment secrets/environment; never guess these values.
 - Upload-token protection is an interim machine credential, not the final administrator authentication system.
-- Signed Ed25519 update manifests, administrator sessions/MFA/RBAC, publication, rollback and Kotlin updater integration remain future work.
+- The native Kotlin updater and production deployment hardening remain future work.
 - Android installation must always use the system installation flow and user confirmation.
 - Never commit production secrets, signing keys, keystores, tokens or `.env` files.
 
@@ -64,7 +65,7 @@ python -m app.cli --username owner --role owner
 
 The command prompts for the password twice; passwords must be 12–256 characters and are hashed with Argon2id. Administrator roles are `owner`, `admin`, and `viewer`. Upload requires an authenticated owner/admin session plus a CSRF token. Sessions use random opaque cookies; only SHA-256 token hashes are stored in the database. Cookies are HttpOnly and SameSite=Lax, and Secure in production. Login attempts are throttled in the database. Set `OTA_ALLOWED_ORIGINS` to the exact HTTPS frontend origins before production deployment.
 
-The API exposes `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/csrf`, and `POST /api/v1/auth/logout`. The CSRF endpoint rotates and returns a token for the current session; the `/me` endpoint remains read-only. Owners can change administrator roles through the audited owner-only role endpoint; the API prevents demoting the last active owner. TOTP schema fields are reserved, but MFA enrollment and verification are not enabled yet.
+The API exposes `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/csrf`, and `POST /api/v1/auth/logout`. The CSRF endpoint rotates and returns a token for the current session; the `/me` endpoint remains read-only. Owners can change administrator roles through the audited owner-only role endpoint; the API prevents demoting the last active owner. TOTP MFA enrollment and verification are enabled. Configure the encryption key before enrolling accounts.
 
 
 ### Managing administrator accounts
