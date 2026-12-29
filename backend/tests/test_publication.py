@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from app.auth import hash_password
 from app.database import SessionLocal, engine, initialize_database
 from app.main import app
-from app.models import AdminUser, AuditEvent, Base, Build, Publication
+from app.models import AdminUser, AuditEvent, Base, Build, ChannelRecord, Publication
 
 Base.metadata.create_all(bind=engine)
 initialize_database()
@@ -11,6 +11,9 @@ initialize_database()
 
 def _seed_release_data():
     with SessionLocal() as db:
+        for channel in db.query(ChannelRecord).all():
+            channel.current_build_id = None
+        db.commit()
         db.query(Publication).delete()
         db.query(AuditEvent).delete()
         db.query(Build).delete()
