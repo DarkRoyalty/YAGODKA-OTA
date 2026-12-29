@@ -21,6 +21,8 @@ from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
+from app.github_releases import GitHubIntegrationError, configuration as github_configuration, list_releases
+from app.storage_status import status as storage_status
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -506,3 +508,32 @@ def metadata() -> dict[str, str]:
     return {"service": "YAGODKA OTA", "api_version": "v1",
             "server_time": datetime.now(timezone.utc).isoformat(),
             "environment": os.getenv("APP_ENV", "development")}
+
+
+
+@app.get("/api/v1/integrations/github")
+def github_integration_status(_: AdminUser = Depends(current_admin)):
+    config = github_configuration()
+    return {
+        **config,
+        "token_present": config["authenticated"],
+        "token_value": None,
+        "releases_endpoint": "/api/v1/integrations/github/releases",
+    }
+
+
+@app.get("/api/v1/integrations/github/releases")
+def github_releases(
+    limit: int = Query(default=20, ge=1, le=50),
+    _: AdminUser = Depends(current_admin),
+):
+    try:
+        releases = list_releases(limit)
+    except GitHubIntegrationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"repository": github_configuration()["repository"], "items": releases, "total": len(releases)}
+
+
+@app.get("/api/v1/storage/status")
+def get_storage_status(_: AdminUser = Depends(current_admin)):
+    return storage_status()
