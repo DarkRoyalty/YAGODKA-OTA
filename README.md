@@ -119,3 +119,12 @@ The authenticated endpoints are:
 ### Artifact storage
 
 The initial provider is private local filesystem storage configured with `APK_STORAGE_DIR` (or the Docker volume mounted at `/var/lib/yagodka-ota/apks`). The dashboard reports writability, available and total disk capacity, artifact count and stored bytes without disclosing the server's absolute path. Storage status is available from the authenticated endpoint `GET /api/v1/storage/status`. Production remote storage should use an S3-compatible provider such as MinIO or SFTP over SSH; plain FTP is intentionally not supported.
+
+
+### Staged rollout
+
+A published artifact can be released gradually per channel. Start a rollout at **Internal / test**, then advance manually through **5% → 25% → 50% → 100%**. Each transition, pause, resume and rollback is written to the administrator audit log. The rollout state is persisted separately from immutable APK artifacts and is included in the Ed25519-signed channel manifest as `rollout.status`, `rollout.stage` and `rollout.percent`.
+
+The dashboard can pause or resume a rollout, advance one stage at a time, or stop and roll the channel pointer back to the previous publication. A normal channel rollback also marks an active rollout as rolled back. Rollout start requires the selected artifact to already be published to that channel and to pass the existing readiness checks.
+
+**Important integration boundary:** this repository currently publishes signed rollout metadata, but the Android updater must still implement stable device bucketing and honor the percentage/stage before staged delivery is enforced on devices. Until that client integration is shipped, the percentage is an administrative release plan, not a server-enforced audience filter. No installation-success, crash-rate or device telemetry is currently connected, so automatic health-based progression is intentionally not claimed; progression and pause are manual.
