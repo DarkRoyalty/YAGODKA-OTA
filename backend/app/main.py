@@ -86,6 +86,7 @@ class TotpCodeRequest(BaseModel):
 
 class RolloutTelemetryRequest(BaseModel):
     install_id: str
+    channel_id: str
     artifact_id: str
     event: Literal["downloaded", "installed", "failed"]
     failure_code: str | None = None
@@ -661,12 +662,9 @@ def record_rollout_telemetry(payload: RolloutTelemetryRequest, db: Session = Dep
     build = db.get(Build, payload.artifact_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
-    channel = db.query(ChannelRecord).filter(
-        ChannelRecord.current_build_id == build.id,
-        ChannelRecord.variant == build.variant,
-    ).first()
-    if channel is None:
-        raise HTTPException(status_code=409, detail="Artifact is not currently published")
+    channel = db.get(ChannelRecord, payload.channel_id)
+    if channel is None or channel.current_build_id != build.id or channel.variant != build.variant:
+        raise HTTPException(status_code=409, detail="Artifact is not currently published to this channel")
     install_hash = hmac.new(secret.encode("utf-8"), str(install_uuid).encode("ascii"), hashlib.sha256).hexdigest()
     event = RolloutTelemetry(
         id=str(uuid.uuid4()), channel_id=channel.id, artifact_id=build.id,
