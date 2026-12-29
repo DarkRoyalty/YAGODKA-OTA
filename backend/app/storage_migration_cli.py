@@ -17,6 +17,7 @@ from app.upload_storage import (
     create_upload_temp,
     delete_file,
     open_artifact,
+    artifact_info,
 )
 
 
@@ -25,6 +26,26 @@ def _open_stream(storage_key: str):
     if provider == "local":
         return provider, source.open("rb"), size
     return provider, source, size
+
+
+def _target_key(provider: str, build_id: str) -> str:
+    name = f"{build_id}.apk"
+    if provider == "local":
+        return f"local:{name}"
+    prefix = os.getenv("OTA_S3_PREFIX", "yagodka-ota/artifacts").strip().strip("/")
+    return f"s3:{prefix + '/' if prefix else ''}{name}"
+
+
+def _verify_artifact(storage_key: str, expected_hash: str, expected_size: int) -> bool:
+    present, actual_size = artifact_info(storage_key)
+    if not present or actual_size != expected_size:
+        return False
+    _, stream, _ = _open_stream(storage_key)
+    try:
+        actual_hash, streamed_size = _digest_stream(stream)
+        return streamed_size == expected_size and actual_hash.lower() == expected_hash.lower()
+    finally:
+        stream.close()
 
 
 def _digest_stream(source, destination=None) -> tuple[str, int]:
@@ -68,23 +89,17 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
         if source_size != build.size_bytes or source_hash.lower() != build.sha256.lower():
             raise RuntimeError("Source artifact does not match the registry SHA-256 or size")
 
-        target_key = commit_upload(temp_path, f"{build.id}.apk", provider=target_provider)
-
-        target_provider_actual, target_stream, target_size = _open_stream(target_key)
-        try:
-            target_hash, streamed_size = _digest_stream(target_stream)
-        finally:
-            target_stream.close()
-
-        if (
-            target_provider_actual != target_provider
-            or target_size != build.size_bytes
-            or streamed_size != build.size_bytes
-            or target_hash.lower() != build.sha256.lower()
-        ):
-            delete_file(target_key)
-            target_key = None
-            raise RuntimeError("Copied artifact failed destination SHA-256 or size verification")
+        target_key = _target_key(target_provider, build.id)
+        already_copied, existing_size = artifact_info(target_key)
+        if already_copied:
+            if existing_size != build.size_bytes or not _verify_artifact(target_key, build.sha256, build.size_bytes):
+                raise RuntimeError("Target key already exists but does not match this registered artifact")
+        else:
+            target_key = commit_upload(temp_path, f"{build.id}.apk", provider=target_provider)
+            if not _verify_artifact(target_key, build.sha256, build.size_bytes):
+                delete_file(target_key)
+                target_key = None
+                raise RuntimeError("Copied artifact failed destination SHA-256 or size verification")
 
         old_key = build.storage_key
         build.storage_key = target_key
