@@ -3,9 +3,33 @@ import json
 import os
 import re
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 _REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+
+_ALLOWED_REDIRECT_HOSTS = {
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+}
+
+
+class _SafeGitHubRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        parsed = urlsplit(new_url)
+        if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_REDIRECT_HOSTS:
+            raise GitHubIntegrationError("GitHub asset redirect destination is not trusted")
+        redirected = super().redirect_request(request, fp, code, message, headers, new_url)
+        if redirected is not None and urlsplit(request.full_url).hostname != parsed.hostname:
+            redirected.remove_header("Authorization")
+            redirected.unredirected_hdrs.pop("Authorization", None)
+        return redirected
+
+
+_SAFE_OPENER = build_opener(_SafeGitHubRedirectHandler)
 
 
 class GitHubIntegrationError(RuntimeError):
@@ -122,7 +146,7 @@ def download_release_asset(asset_id: int, destination, max_bytes: int) -> tuple[
         download_headers["Accept"] = "application/octet-stream"
         digest = hashlib.sha256()
         size = 0
-        with urlopen(Request(url, headers=download_headers), timeout=60) as response, open(destination, "wb") as output:
+        with _SAFE_OPENER.open(Request(url, headers=download_headers), timeout=60) as response, open(destination, "wb") as output:
             while True:
                 chunk = response.read(1024 * 1024)
                 if not chunk:
