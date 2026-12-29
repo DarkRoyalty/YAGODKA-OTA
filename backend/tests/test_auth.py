@@ -43,6 +43,26 @@ def test_login_cookie_session_csrf_and_logout():
         assert client.get("/api/v1/auth/me").status_code == 401
 
 
+
+def test_authenticated_audit_history_lists_and_filters_events():
+    username = "auth-audit-history-test"
+    _create_admin(username)
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        assert login.status_code == 200
+        denied = TestClient(app).get("/api/v1/audit")
+        assert denied.get("/api/v1/audit").status_code == 401
+        response = client.get("/api/v1/audit?limit=10")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["total"] >= 1
+        assert any(item["action"] == "auth.login_succeeded" for item in payload["items"])
+        filtered = client.get(f"/api/v1/audit?actor={username}&action=auth.login_succeeded")
+        assert filtered.status_code == 200
+        assert filtered.json()["total"] == 1
+        assert filtered.json()["items"][0]["actor"] == username
+
+
 def test_invalid_login_is_rejected():
     with TestClient(app) as client:
         response = client.post("/api/v1/auth/login", json={"username": "not-a-user", "password": "incorrect password"})
