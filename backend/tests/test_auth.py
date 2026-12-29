@@ -62,3 +62,34 @@ def test_viewer_cannot_upload():
         response = client.post("/api/v1/builds", headers={"X-CSRF-Token": login.json()["csrf_token"]},
                                data={"variant": "akane"}, files={"file": ("sample.apk", b"nope", "application/vnd.android.package-archive")})
     assert response.status_code == 403
+
+
+def test_owner_can_change_role_and_audit_it():
+    from app.models import AuditEvent
+    owner = "auth-role-owner"
+    target = "auth-role-target"
+    _create_admin(owner, "owner")
+    _create_admin(target, "viewer")
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": owner, "password": "correct horse battery staple"})
+        assert login.status_code == 200
+        response = client.post(f"/api/v1/admins/test-{target}/role",
+                               headers={"X-CSRF-Token": login.json()["csrf_token"]},
+                               json={"role": "admin"})
+        assert response.status_code == 200
+        assert response.json()["role"] == "admin"
+    with SessionLocal() as db:
+        event = db.query(AuditEvent).filter(AuditEvent.action == "admin.role_changed",
+                                             AuditEvent.target_id == f"test-{target}").one()
+        assert "from=viewer; to=admin" in event.details
+
+
+def test_last_owner_cannot_be_demoted():
+    username = "auth-last-owner"
+    _create_admin(username, "owner")
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        response = client.post(f"/api/v1/admins/test-{username}/role",
+                               headers={"X-CSRF-Token": login.json()["csrf_token"]},
+                               json={"role": "viewer"})
+    assert response.status_code == 409
