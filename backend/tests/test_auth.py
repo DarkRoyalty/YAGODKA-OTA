@@ -140,3 +140,57 @@ def test_non_owner_cannot_manage_admin_accounts():
         login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
         response = client.get("/api/v1/admins")
     assert response.status_code == 403
+
+
+def test_mfa_encryption_and_totp_verification(monkeypatch):
+    from cryptography.fernet import Fernet
+    import pyotp
+    from app.mfa import decrypt_totp_secret, encrypt_totp_secret, verify_totp
+    monkeypatch.setenv("OTA_TOTP_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    secret = pyotp.random_base32()
+    encrypted = encrypt_totp_secret(secret)
+    assert encrypted != secret
+    assert decrypt_totp_secret(encrypted) == secret
+    assert verify_totp(secret, pyotp.TOTP(secret).now())
+    assert not verify_totp(secret, "123")
+
+
+def test_login_requires_totp_when_enabled(monkeypatch):
+    from cryptography.fernet import Fernet
+    import pyotp
+    from app.mfa import encrypt_totp_secret
+    monkeypatch.setenv("OTA_TOTP_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    username = "auth-mfa-login-test"
+    secret = pyotp.random_base32()
+    with SessionLocal() as db:
+        db.add(AdminUser(id=f"test-{username}", username=username, password_hash=hash_password("correct horse battery staple"), role="owner", disabled=False, totp_secret_encrypted=encrypt_totp_secret(secret)))
+        db.commit()
+    with TestClient(app) as client:
+        missing = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        assert missing.status_code == 401
+        accepted = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple", "totp_code": pyotp.TOTP(secret).now()})
+        assert accepted.status_code == 200
+        assert accepted.json()["mfa_enabled"] is True
+
+
+def test_mfa_enrollment_confirmation_and_disable(monkeypatch):
+    from cryptography.fernet import Fernet
+    import pyotp
+    from app.mfa import decrypt_totp_secret
+    monkeypatch.setenv("OTA_TOTP_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    username = "auth-mfa-flow-test"
+    _create_admin(username)
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        started = client.post("/api/v1/auth/mfa/enroll", headers=headers)
+        assert started.status_code == 200
+        secret = started.json()["secret"]
+        with SessionLocal() as db:
+            user = db.get(AdminUser, f"test-{username}")
+            assert user.totp_pending_secret_encrypted != secret
+            assert decrypt_totp_secret(user.totp_pending_secret_encrypted) == secret
+        confirmed = client.post("/api/v1/auth/mfa/confirm", headers=headers, json={"code": pyotp.TOTP(secret).now()})
+        assert confirmed.status_code == 200
+        disabled = client.post("/api/v1/auth/mfa/disable", headers=headers, json={"code": pyotp.TOTP(secret).now()})
+        assert disabled.status_code == 200
