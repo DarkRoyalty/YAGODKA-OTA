@@ -18,10 +18,12 @@ def sign_manifest(payload: dict[str, Any], private_key_b64: str, key_id: str) ->
         private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
     except Exception as exc:
         raise ValueError("OTA manifest signing key is invalid") from exc
-    signature = private_key.sign(canonical_manifest(payload))
+    signed_payload = canonical_manifest(payload)
+    signature = private_key.sign(signed_payload)
     return {
         "key_id": key_id,
         "payload": payload,
+        "signed_payload_b64": base64.b64encode(signed_payload).decode("ascii"),
         "signature": base64.b64encode(signature).decode("ascii"),
     }
 
