@@ -18,6 +18,7 @@ from app.auth import current_admin, login_admin, logout_admin, require_admin, re
 from app.database import get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication
 from app.manifest_signing import sign_manifest
+from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
 
@@ -72,6 +73,11 @@ class BuildSummary(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     password: str
+    totp_code: str | None = None
+
+
+class TotpCodeRequest(BaseModel):
+    code: str
 
 
 class RoleUpdate(BaseModel):
@@ -91,7 +97,57 @@ def health() -> dict[str, str]:
 @app.post("/api/v1/auth/login")
 def auth_login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     require_origin(request)
-    return login_admin(db, request, response, payload.username, payload.password)
+    return login_admin(db, request, response, payload.username, payload.password, payload.totp_code)
+
+
+@app.post("/api/v1/auth/mfa/enroll")
+def auth_mfa_enroll(user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
+    if user.totp_secret_encrypted:
+        raise HTTPException(status_code=409, detail="MFA is already enabled")
+    secret = generate_totp_secret()
+    try:
+        user.totp_pending_secret_encrypted = encrypt_totp_secret(secret)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="MFA encryption is not configured") from exc
+    db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="auth.mfa_enrollment_started", target_type="admin", target_id=user.id))
+    db.commit()
+    return {"secret": secret, "otpauth_uri": make_totp_uri(secret, user.username)}
+
+
+@app.post("/api/v1/auth/mfa/confirm")
+def auth_mfa_confirm(payload: TotpCodeRequest, user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
+    if user.totp_secret_encrypted:
+        raise HTTPException(status_code=409, detail="MFA is already enabled")
+    if not user.totp_pending_secret_encrypted:
+        raise HTTPException(status_code=409, detail="Start MFA enrollment first")
+    try:
+        secret = decrypt_totp_secret(user.totp_pending_secret_encrypted)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="MFA verification is unavailable") from exc
+    if not verify_totp(secret, payload.code):
+        raise HTTPException(status_code=422, detail="Invalid or expired MFA code")
+    user.totp_secret_encrypted = user.totp_pending_secret_encrypted
+    user.totp_pending_secret_encrypted = None
+    db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="auth.mfa_enabled", target_type="admin", target_id=user.id))
+    db.commit()
+    return {"mfa_enabled": True}
+
+
+@app.post("/api/v1/auth/mfa/disable")
+def auth_mfa_disable(payload: TotpCodeRequest, user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
+    if not user.totp_secret_encrypted:
+        raise HTTPException(status_code=409, detail="MFA is not enabled")
+    try:
+        secret = decrypt_totp_secret(user.totp_secret_encrypted)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="MFA verification is unavailable") from exc
+    if not verify_totp(secret, payload.code):
+        raise HTTPException(status_code=422, detail="Invalid or expired MFA code")
+    user.totp_secret_encrypted = None
+    user.totp_pending_secret_encrypted = None
+    db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="auth.mfa_disabled", target_type="admin", target_id=user.id))
+    db.commit()
+    return {"mfa_enabled": False}
 
 
 @app.get("/api/v1/auth/me")
