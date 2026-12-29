@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.apk_inspector import inspect_apk
+from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.database import get_db, initialize_database
 from app.models import AuditEvent, Build, ChannelRecord
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
@@ -145,8 +145,27 @@ async def upload_build(
 
         try:
             metadata = inspect_apk(temp_path)
+            verified_certificate = verify_apk_signature(
+                temp_path,
+                os.getenv("APK_APKSIGNER_PATH", "apksigner"),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"APK validation failed: {exc}") from exc
+
+        package_setting = "OTA_PACKAGE_ID_AKANE" if variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
+        certificate_setting = "OTA_CERT_SHA256_AKANE" if variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
+        expected_package = os.getenv(package_setting, "").strip()
+        trusted_certificate = os.getenv(certificate_setting, "").strip().replace(":", "").upper()
+        if not expected_package or not trusted_certificate:
+            raise HTTPException(status_code=503, detail=f"Release trust configuration is missing for {variant}")
+        if metadata.package_id != expected_package:
+            raise HTTPException(status_code=422, detail="APK package ID does not match the selected variant")
+        if verified_certificate != metadata.certificate_sha256:
+            raise HTTPException(status_code=422, detail="APK signer differs between independent inspectors")
+        if verified_certificate != trusted_certificate:
+            raise HTTPException(status_code=422, detail="APK signer is not in the trusted certificate allowlist")
 
         sha256 = digest.hexdigest()
         if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
@@ -165,7 +184,7 @@ async def upload_build(
             storage_key=storage_name,
             size_bytes=size,
             sha256=sha256,
-            signing_certificate_sha256=metadata.certificate_sha256,
+            signing_certificate_sha256=verified_certificate,
         )
         db.add(build)
         db.add(AuditEvent(
