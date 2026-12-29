@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
+import hmac
+import secrets
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -16,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
@@ -80,6 +82,13 @@ class LoginRequest(BaseModel):
 
 class TotpCodeRequest(BaseModel):
     code: str
+
+
+class RolloutTelemetryRequest(BaseModel):
+    install_id: str
+    artifact_id: str
+    event: Literal["downloaded", "installed", "failed"]
+    failure_code: str | None = None
 
 
 class RoleUpdate(BaseModel):
@@ -318,6 +327,7 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
         "status": rollout.status if rollout and rollout.build_id == build.id else "not_started",
         "stage": rollout.stage if rollout and rollout.build_id == build.id else "100",
         "percent": rollout.percent if rollout and rollout.build_id == build.id else 100,
+        "cohort_salt": rollout.cohort_salt if rollout and rollout.build_id == build.id else "",
     }
     payload = {
         "manifest_version": 1,
@@ -556,11 +566,12 @@ def start_channel_rollout(channel_id: str, payload: PublishRequest,
     if state is None:
         state = RolloutState(channel_id=channel.id, build_id=payload.build_id, stage="internal",
                              percent=0, status="active", started_at=now, updated_at=now,
-                             updated_by=user.username)
+                             updated_by=user.username, cohort_salt=secrets.token_hex(16))
         db.add(state)
     else:
         state.build_id, state.stage, state.percent, state.status = payload.build_id, "internal", 0, "active"
         state.started_at, state.updated_at, state.updated_by = now, now, user.username
+        state.cohort_salt = secrets.token_hex(16)
     audit_rollout(db, user, channel.id, "started", state)
     db.commit()
     return rollout_response(state, channel)
@@ -634,6 +645,70 @@ def rollback_channel_rollout(channel_id: str, user: AdminUser = Depends(require_
     audit_rollout(db, user, channel.id, "rolled_back", state)
     db.commit()
     return rollout_response(state, channel)
+
+
+
+@app.post("/api/v1/telemetry/rollout", status_code=202)
+def record_rollout_telemetry(payload: RolloutTelemetryRequest, db: Session = Depends(get_db)):
+    secret = os.getenv("OTA_TELEMETRY_HASH_KEY", "").strip()
+    if len(secret) < 32:
+        raise HTTPException(status_code=503, detail="Rollout telemetry is not configured")
+    try:
+        install_uuid = uuid.UUID(payload.install_id)
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=422, detail="install_id must be a UUID")
+    if str(install_uuid) != payload.install_id.lower():
+        raise HTTPException(status_code=422, detail="install_id must use canonical UUID format")
+    if payload.failure_code and (payload.event != "failed" or len(payload.failure_code) > 48
+                                  or not payload.failure_code.replace("_", "").replace("-", "").isalnum()):
+        raise HTTPException(status_code=422, detail="Invalid failure_code")
+    build = db.get(Build, payload.artifact_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    channel = db.query(ChannelRecord).filter(
+        ChannelRecord.current_build_id == build.id,
+        ChannelRecord.variant == build.variant,
+    ).first()
+    if channel is None:
+        raise HTTPException(status_code=409, detail="Artifact is not currently published")
+    install_hash = hmac.new(secret.encode("utf-8"), str(install_uuid).encode("ascii"), hashlib.sha256).hexdigest()
+    event = RolloutTelemetry(
+        id=str(uuid.uuid4()), channel_id=channel.id, artifact_id=build.id,
+        install_hash=install_hash, event=payload.event,
+        failure_code=payload.failure_code if payload.event == "failed" else None,
+    )
+    db.add(event)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"accepted": True, "duplicate": True}
+    return {"accepted": True, "duplicate": False}
+
+
+@app.get("/api/v1/channels/{channel_id}/rollout/metrics")
+def get_rollout_metrics(channel_id: str, _: AdminUser = Depends(current_admin),
+                        db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    state = db.get(RolloutState, channel_id)
+    if state is None:
+        return {"channel_id": channel_id, "artifact_id": None, "downloaded": 0,
+                "installed": 0, "failed": 0, "unique_devices": 0, "failure_rate": None}
+    rows = db.query(RolloutTelemetry.event, RolloutTelemetry.install_hash).filter(
+        RolloutTelemetry.channel_id == channel_id,
+        RolloutTelemetry.artifact_id == state.build_id,
+    ).all()
+    counts = {"downloaded": 0, "installed": 0, "failed": 0}
+    devices = set()
+    for event_name, install_hash in rows:
+        counts[event_name] = counts.get(event_name, 0) + 1
+        devices.add(install_hash)
+    attempts = counts["installed"] + counts["failed"]
+    return {"channel_id": channel_id, "artifact_id": state.build_id, **counts,
+            "unique_devices": len(devices),
+            "failure_rate": round(counts["failed"] / attempts, 4) if attempts else None}
 
 
 @app.get("/api/v1/builds", response_model=list[BuildSummary])
