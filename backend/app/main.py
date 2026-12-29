@@ -71,6 +71,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RoleUpdate(BaseModel):
+    role: Literal["owner", "admin", "viewer"]
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "yagodka-ota-api"}
@@ -95,6 +99,36 @@ def auth_me(request: Request, user: AdminUser = Depends(current_admin), db: Sess
 def auth_logout(request: Request, response: Response, user: AdminUser = Depends(require_csrf), db: Session = Depends(get_db)):
     logout_admin(request, response, user, db)
     return {"status": "logged_out"}
+
+
+def require_owner(user: AdminUser = Depends(require_admin)) -> AdminUser:
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Owner role required")
+    return user
+
+
+@app.post("/api/v1/admins/{admin_id}/role")
+def update_admin_role(admin_id: str, payload: RoleUpdate,
+                      actor: AdminUser = Depends(require_owner),
+                      db: Session = Depends(get_db)):
+    target = db.get(AdminUser, admin_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Administrator not found")
+    if target.role == "owner" and payload.role != "owner":
+        owners = db.query(AdminUser).filter(
+            AdminUser.role == "owner", AdminUser.disabled.is_(False)
+        ).count()
+        if owners <= 1:
+            raise HTTPException(status_code=409, detail="At least one active owner must remain")
+    previous_role = target.role
+    target.role = payload.role
+    db.add(AuditEvent(
+        id=str(uuid.uuid4()), actor=actor.username, action="admin.role_changed",
+        target_type="admin", target_id=target.id,
+        details=f"username={target.username}; from={previous_role}; to={payload.role}",
+    ))
+    db.commit()
+    return {"id": target.id, "username": target.username, "role": target.role}
 
 
 @app.get("/api/v1/channels", response_model=list[Channel])
