@@ -21,7 +21,7 @@ from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
-from app.github_releases import GitHubIntegrationError, configuration as github_configuration, list_releases
+from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
@@ -537,3 +537,70 @@ def github_releases(
 @app.get("/api/v1/storage/status")
 def get_storage_status(_: AdminUser = Depends(current_admin)):
     return storage_status()
+
+
+
+@app.post("/api/v1/integrations/github/import", response_model=BuildSummary, status_code=201)
+def import_github_release_asset(
+    asset_id: int = Form(..., gt=0),
+    variant: Variant = Form(...),
+    user: AdminUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Build:
+    if MAX_UPLOAD_BYTES < 1:
+        raise HTTPException(status_code=503, detail="APK upload size limit is not configured")
+    fd, temp_path = create_upload_temp()
+    os.close(fd)
+    stored_path = None
+    try:
+        try:
+            original_name, size, sha256 = download_release_asset(asset_id, temp_path, MAX_UPLOAD_BYTES)
+        except GitHubIntegrationError as exc:
+            message = str(exc)
+            status = 413 if "size limit" in message or "exceeded its declared size" in message else 422 if "not an APK" in message else 502
+            raise HTTPException(status_code=status, detail=message) from exc
+        try:
+            metadata = inspect_apk(temp_path)
+            verified_certificate = verify_apk_signature(temp_path, os.getenv("APK_APKSIGNER_PATH", "apksigner"))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"APK validation failed: {exc}") from exc
+
+        package_setting = "OTA_PACKAGE_ID_AKANE" if variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
+        certificate_setting = "OTA_CERT_SHA256_AKANE" if variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
+        expected_package = os.getenv(package_setting, "").strip()
+        trusted_certificate = os.getenv(certificate_setting, "").strip().replace(":", "").upper()
+        if not expected_package or not trusted_certificate:
+            raise HTTPException(status_code=503, detail=f"Release trust configuration is missing for {variant}")
+        if metadata.package_id != expected_package:
+            raise HTTPException(status_code=422, detail="APK package ID does not match the selected variant")
+        if verified_certificate != metadata.certificate_sha256 or verified_certificate != trusted_certificate:
+            raise HTTPException(status_code=422, detail="APK signer does not match the trusted certificate")
+        if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
+            raise HTTPException(status_code=409, detail="This APK artifact is already registered")
+
+        build_id = str(uuid.uuid4())
+        stored_path = commit_upload(temp_path, f"{build_id}.apk")
+        build = Build(
+            id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
+            variant=variant, package_id=metadata.package_id, file_name=original_name[:255],
+            storage_key=f"{build_id}.apk", size_bytes=size, sha256=sha256,
+            signing_certificate_sha256=verified_certificate,
+        )
+        db.add(build)
+        db.add(AuditEvent(
+            id=str(uuid.uuid4()), actor=user.username, action="artifact.imported_from_github",
+            target_type="build", target_id=build_id,
+            details=f"github_asset_id={asset_id}; variant={variant}; sha256={sha256}; size_bytes={size}",
+        ))
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            delete_file(stored_path)
+            raise HTTPException(status_code=409, detail="Artifact conflicts with an existing registry entry") from exc
+        db.refresh(build)
+        return build
+    finally:
+        delete_file(temp_path)
