@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
@@ -48,7 +48,7 @@ class Channel(BaseModel):
     id: str
     track: Track
     variant: Variant
-    current_build: None = None
+    current_build: str | None = None
     status: Literal["empty", "published"] = "empty"
 
 
@@ -201,8 +201,75 @@ def update_admin_account(admin_id: str, payload: AdminAccountUpdate,
 @app.get("/api/v1/channels", response_model=list[Channel])
 def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
     records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
-    return [Channel(id=r.id, track=r.track, variant=r.variant, current_build=None,
+    return [Channel(id=r.id, track=r.track, variant=r.variant, current_build=r.current_build_id,
                     status="published" if r.current_build_id else "empty") for r in records]
+
+
+class PublishRequest(BaseModel):
+    build_id: str
+
+
+@app.post("/api/v1/channels/{channel_id}/publish")
+def publish_build(channel_id: str, payload: PublishRequest,
+                  user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    build = db.get(Build, payload.build_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="Build artifact not found")
+    if build.variant != channel.variant:
+        raise HTTPException(status_code=422, detail="Build variant does not match the selected channel")
+    previous = channel.current_build_id
+    publication = Publication(
+        id=str(uuid.uuid4()), channel_id=channel.id, build_id=build.id,
+        previous_build_id=previous, published_by=user.username,
+    )
+    channel.current_build_id = build.id
+    db.add(publication)
+    db.add(AuditEvent(
+        id=str(uuid.uuid4()), actor=user.username, action="channel.published",
+        target_type="channel", target_id=channel.id,
+        details=f"build_id={build.id}; previous_build_id={previous or 'none'}",
+    ))
+    db.commit()
+    return {"channel_id": channel.id, "current_build": build.id,
+            "previous_build": previous, "publication_id": publication.id}
+
+
+@app.post("/api/v1/channels/{channel_id}/rollback")
+def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.current_build_id is None:
+        raise HTTPException(status_code=409, detail="Channel has no published build")
+    latest = db.query(Publication).filter(
+        Publication.channel_id == channel.id
+    ).order_by(Publication.published_at.desc(), Publication.id.desc()).first()
+    if latest is None or latest.previous_build_id is None:
+        raise HTTPException(status_code=409, detail="No previous publication is available")
+    current = channel.current_build_id
+    target = db.get(Build, latest.previous_build_id)
+    if target is None:
+        raise HTTPException(status_code=409, detail="Previous artifact is no longer available")
+    if target.variant != channel.variant:
+        raise HTTPException(status_code=409, detail="Previous artifact does not match channel variant")
+    publication = Publication(
+        id=str(uuid.uuid4()), channel_id=channel.id, build_id=target.id,
+        previous_build_id=current, published_by=user.username,
+    )
+    channel.current_build_id = target.id
+    db.add(publication)
+    db.add(AuditEvent(
+        id=str(uuid.uuid4()), actor=user.username, action="channel.rolled_back",
+        target_type="channel", target_id=channel.id,
+        details=f"from_build_id={current}; to_build_id={target.id}",
+    ))
+    db.commit()
+    return {"channel_id": channel.id, "current_build": target.id,
+            "previous_build": current, "publication_id": publication.id}
 
 
 @app.get("/api/v1/builds", response_model=list[BuildSummary])
