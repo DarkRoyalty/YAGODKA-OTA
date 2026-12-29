@@ -46,7 +46,7 @@ class RolloutState(Base):
 class RolloutTelemetry(Base):
     __tablename__ = "rollout_telemetry"
     __table_args__ = (
-        UniqueConstraint("install_hash", "artifact_id", "event", name="uq_rollout_telemetry_install_artifact_event"),
+        UniqueConstraint("install_hash", "channel_id", "artifact_id", "event", name="uq_rollout_telemetry_install_channel_artifact_event"),
         CheckConstraint("event IN ('downloaded', 'installed', 'failed')", name="ck_rollout_telemetry_event"),
     )
 
