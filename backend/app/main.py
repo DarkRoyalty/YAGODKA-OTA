@@ -620,9 +620,15 @@ def get_storage_status(_: AdminUser = Depends(current_admin)):
 def import_github_release_asset(
     asset_id: int = Form(..., gt=0),
     variant: Variant = Form(...),
+    channel_id: str | None = Form(default=None, max_length=64),
     user: AdminUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Build:
+    target_channel = db.get(ChannelRecord, channel_id) if channel_id else None
+    if channel_id and target_channel is None:
+        raise HTTPException(status_code=404, detail="Target release channel not found")
+    if target_channel is not None and target_channel.variant != variant:
+        raise HTTPException(status_code=422, detail="Selected channel does not match the APK variant")
     if MAX_UPLOAD_BYTES < 1:
         raise HTTPException(status_code=503, detail="APK upload size limit is not configured")
     fd, temp_path = create_upload_temp()
@@ -668,7 +674,7 @@ def import_github_release_asset(
         db.add(AuditEvent(
             id=str(uuid.uuid4()), actor=user.username, action="artifact.imported_from_github",
             target_type="build", target_id=build_id,
-            details=f"github_asset_id={asset_id}; variant={variant}; sha256={sha256}; size_bytes={size}",
+            details=f"github_asset_id={asset_id}; variant={variant}; target_channel={channel_id or 'not_selected'}; sha256={sha256}; size_bytes={size}",
         ))
         try:
             db.commit()
