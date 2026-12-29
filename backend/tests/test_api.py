@@ -1,6 +1,11 @@
 from fastapi.testclient import TestClient
 
+from app.database import engine
 from app.main import app
+from app.models import Base
+
+# CI uses an isolated SQLite database. Production schema is managed by Alembic.
+Base.metadata.create_all(bind=engine)
 
 
 def test_health_endpoint():
@@ -23,3 +28,10 @@ def test_four_release_channels_are_configured():
     ]
     assert all(channel["status"] == "empty" for channel in channels)
     assert all(channel["current_build"] is None for channel in channels)
+
+
+def test_build_registry_starts_empty():
+    with TestClient(app) as client:
+        response = client.get("/api/v1/builds")
+    assert response.status_code == 200
+    assert response.json() == []
