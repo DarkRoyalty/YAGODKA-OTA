@@ -10,7 +10,7 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 - Read-only APK registry endpoints with filtering and pagination.
 - Private local artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
 - APK archive/manifest inspection, version metadata extraction, SHA-256 calculation, Android `apksigner verify` cryptographic verification and trusted per-variant package/certificate allowlists.
-- CI checks backend migrations/tests and frontend production build.
+- CI checks backend migrations/tests, frontend production build and the API Docker image.\n- Ed25519-signed per-channel update manifests and immutable APK download endpoints.
 
 APK import requires an authenticated `owner` or `admin` session and a valid CSRF token. Uploading an APK only registers an immutable artifact; it does not publish to a channel.
 
@@ -75,3 +75,16 @@ The owner can list accounts with `GET /api/v1/admins` and update a role or disab
 ### Publishing and rollback
 
 Verified APK artifacts are immutable. An owner or admin can publish a matching variant to a release channel with `POST /api/v1/channels/{channel_id}/publish` and JSON `{"build_id":"..."}`. The operation updates only the channel's current-artifact pointer and records a publication plus audit event; it does not rewrite the APK. `POST /api/v1/channels/{channel_id}/rollback` moves the pointer to the previous publication. Both operations require an authenticated owner/admin session and a valid CSRF token. The channel list exposes the current artifact ID. The dashboard can select compatible registered artifacts and trigger publish/rollback.
+
+
+### Signed updater manifests
+
+The public endpoint `GET /api/v1/manifest/{channel_id}` returns a canonical JSON payload and an Ed25519 signature. The payload identifies the currently published immutable artifact and includes its version, package ID, SHA-256, APK signer fingerprint, size and download path. The corresponding APK is available from `GET /api/v1/artifacts/{build_id}/download`; the response is immutable-cacheable because artifact IDs never change.
+
+Generate a key pair locally from the backend directory:
+
+```bash
+python -m app.manifest_keys
+```
+
+Store the printed private-key base64 value only in the deployment secret `OTA_MANIFEST_PRIVATE_KEY_B64`. Pin the matching public-key base64 value in the Android updater, together with the configured `OTA_MANIFEST_KEY_ID`. Never commit the private key. The manifest endpoint fails closed with HTTP 503 when the signing key is absent or invalid. Key rotation requires shipping the new public key in an updater release before switching the server key ID.
