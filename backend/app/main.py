@@ -9,7 +9,7 @@ import hmac
 import secrets
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
@@ -21,8 +21,7 @@ from app.database import get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
-from app.upload_storage import storage_root
-from app.upload_storage import commit_upload, create_upload_temp, delete_file
+from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
 
@@ -356,15 +355,33 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
-    root = storage_root().resolve()
-    artifact_path = (root / build.storage_key).resolve()
-    if artifact_path.parent != root or artifact_path.suffix.lower() != ".apk" or not artifact_path.is_file():
-        raise HTTPException(status_code=404, detail="Artifact file not found")
-    return FileResponse(
-        artifact_path,
-        media_type="application/vnd.android.package-archive",
-        filename=build.file_name,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    try:
+        provider, source, size = open_artifact(build.storage_key)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Artifact file not found") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Artifact storage is unavailable") from exc
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Content-Length": str(size),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if provider == "local":
+        return FileResponse(
+            source, media_type="application/vnd.android.package-archive",
+            filename=build.file_name, headers=headers,
+        )
+
+    def stream_s3_object():
+        try:
+            while chunk := source.read(1024 * 1024):
+                yield chunk
+        finally:
+            source.close()
+
+    return StreamingResponse(
+        stream_s3_object(), media_type="application/vnd.android.package-archive",
+        headers={**headers, "Content-Disposition": f'attachment; filename="{build.file_name}"'},
     )
 
 
@@ -442,14 +459,9 @@ def release_readiness(
     actual_certificate = (build.signing_certificate_sha256 or "").replace(":", "").upper()
     checks["signer_matches"] = bool(expected_certificate) and actual_certificate == expected_certificate
 
-    artifact_path = (storage_root() / build.storage_key).resolve()
-    root = storage_root().resolve()
-    try:
-        artifact_path.relative_to(root)
-        checks["artifact_present"] = artifact_path.is_file()
-        checks["artifact_size_matches"] = checks["artifact_present"] and artifact_path.stat().st_size == build.size_bytes
-    except (ValueError, OSError):
-        pass
+    present, actual_size = artifact_info(build.storage_key)
+    checks["artifact_present"] = present
+    checks["artifact_size_matches"] = present and actual_size == build.size_bytes
 
     current = db.get(Build, channel.current_build_id) if channel.current_build_id else None
     relation = "first-release"
@@ -813,10 +825,10 @@ async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...
         if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
             raise HTTPException(status_code=409, detail="This APK artifact is already registered")
         build_id = str(uuid.uuid4())
-        stored_path = commit_upload(temp_path, f"{build_id}.apk")
+        stored_key = commit_upload(temp_path, f"{build_id}.apk")
         build = Build(id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
                       variant=variant, package_id=metadata.package_id, file_name=original_name[:255],
-                      storage_key=f"{build_id}.apk", size_bytes=size, sha256=sha256,
+                      storage_key=stored_key, size_bytes=size, sha256=sha256,
                       signing_certificate_sha256=verified_certificate)
         db.add(build)
         db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="artifact.uploaded",
@@ -826,7 +838,7 @@ async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...
             db.commit()
         except IntegrityError as exc:
             db.rollback()
-            delete_file(stored_path)
+            delete_file(stored_key)
             raise HTTPException(status_code=409, detail="Artifact conflicts with an existing registry entry") from exc
         db.refresh(build)
         return build
@@ -923,7 +935,7 @@ def import_github_release_asset(
         build = Build(
             id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
             variant=variant, package_id=metadata.package_id, file_name=original_name[:255],
-            storage_key=f"{build_id}.apk", size_bytes=size, sha256=sha256,
+            storage_key=stored_path, size_bytes=size,
             signing_certificate_sha256=verified_certificate,
         )
         db.add(build)
