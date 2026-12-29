@@ -55,9 +55,9 @@ def verify_apk_signature(path: Path, apksigner_path: str = "apksigner") -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise RuntimeError("Android apksigner is unavailable or timed out") from exc
     output = (result.stdout or "") + "\n" + (result.stderr or "")
-    if result.returncode != 0 or not re.search(r"(?im)^Verifies\\s*$", output):
+    if result.returncode != 0 or not re.search(r"(?im)^Verifies\s*$", output):
         raise ValueError("Android APK signature verification failed")
-    raw = re.findall(r"(?im)^Signer #\\d+ certificate SHA-256 digest:\\s*([0-9a-f:]+)\\s*$", output)
+    raw = re.findall(r"(?im)^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-f:]+)\s*$", output)
     digests = {re.sub(r"[^0-9A-F]", "", value.upper()) for value in raw}
     if len(digests) != 1 or len(next(iter(digests), "")) != 64:
         raise ValueError("APK signer certificate output is missing or ambiguous")
