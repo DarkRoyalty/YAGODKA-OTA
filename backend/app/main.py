@@ -640,10 +640,6 @@ def rollback_channel_rollout(channel_id: str, user: AdminUser = Depends(require_
     if state.status not in {"active", "paused", "completed"}:
         raise HTTPException(status_code=409, detail="This rollout cannot be rolled back")
     rollback_channel(channel_id, user, db)
-    state.status = "rolled_back"
-    state.updated_at, state.updated_by = datetime.now(timezone.utc), user.username
-    audit_rollout(db, user, channel.id, "rolled_back", state)
-    db.commit()
     return rollout_response(state, channel)
 
 
