@@ -40,3 +40,10 @@ jobs:
           cache-dependency-path: web/package.json
       - run: npm install
       - run: npm run build
+
+  api-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image and verify Android apksigner availability
+        run: docker build --tag yagodka-ota-api:ci ./backend
