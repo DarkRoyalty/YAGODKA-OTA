@@ -52,3 +52,16 @@ The APK volume is private and is not served as a public static directory. Databa
 ## License
 
 License to be selected before public distribution.
+
+
+## Administrator access
+
+There is no public registration. Create the first account from the backend container after applying migrations:
+
+```bash
+python -m app.cli --username owner --role owner
+```
+
+The command prompts for the password twice; passwords must be 12–256 characters and are hashed with Argon2id. Administrator roles are `owner`, `admin`, and `viewer`. Upload requires an authenticated owner/admin session plus a CSRF token. Sessions use random opaque cookies; only SHA-256 token hashes are stored in the database. Cookies are HttpOnly and SameSite=Lax, and Secure in production. Login attempts are throttled in the database. Set `OTA_ALLOWED_ORIGINS` to the exact HTTPS frontend origins before production deployment.
+
+The API exposes `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, and `POST /api/v1/auth/logout`. The `/me` response rotates and returns a CSRF token for the current session. TOTP schema fields are reserved, but MFA enrollment and verification are not enabled yet.
