@@ -21,10 +21,7 @@ def test_four_release_channels_are_configured():
     assert response.status_code == 200
     channels = response.json()
     assert [channel["id"] for channel in channels] == [
-        "beta-akane",
-        "beta-vk-stock",
-        "stable-akane",
-        "stable-vk-stock",
+        "beta-akane", "beta-vk-stock", "stable-akane", "stable-vk-stock",
     ]
     assert all(channel["status"] == "empty" for channel in channels)
     assert all(channel["current_build"] is None for channel in channels)
@@ -37,27 +34,10 @@ def test_build_registry_starts_empty():
     assert response.json() == []
 
 
-def test_upload_is_disabled_without_server_secret(monkeypatch):
-    from app import main
-
-    monkeypatch.setattr(main, "UPLOAD_TOKEN", "")
+def test_upload_requires_admin_session():
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/builds",
-            data={"variant": "akane"},
-            files={"file": ("sample.apk", b"not-an-apk", "application/vnd.android.package-archive")},
-        )
-    assert response.status_code == 503
-
-
-def test_upload_rejects_invalid_token(monkeypatch):
-    from app import main
-
-    monkeypatch.setattr(main, "UPLOAD_TOKEN", "test-only-secret")
-    with TestClient(app) as client:
-        response = client.post(
-            "/api/v1/builds",
-            headers={"X-OTA-Upload-Token": "wrong-secret"},
             data={"variant": "akane"},
             files={"file": ("sample.apk", b"not-an-apk", "application/vnd.android.package-archive")},
         )
