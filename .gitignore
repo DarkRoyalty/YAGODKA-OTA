@@ -7,6 +7,10 @@
 .env.*
 !.env.example
 *.py[cod]
-.DS_Store
+*.db
+*.apk
+private-apk-storage/
+postgres_data/
 .idea/
 .vscode/
+.DS_Store
