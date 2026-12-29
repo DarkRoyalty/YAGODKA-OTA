@@ -683,7 +683,30 @@ def record_rollout_telemetry(payload: RolloutTelemetryRequest, db: Session = Dep
     except IntegrityError:
         db.rollback()
         return {"accepted": True, "duplicate": True}
-    return {"accepted": True, "duplicate": False}
+    auto_paused = False
+    state = db.get(RolloutState, channel.id)
+    if payload.event == "failed" and state and state.build_id == build.id and state.status == "active":
+        recent = db.query(RolloutTelemetry.event).filter(
+            RolloutTelemetry.channel_id == channel.id,
+            RolloutTelemetry.artifact_id == build.id,
+            RolloutTelemetry.event.in_(["installed", "failed"]),
+        ).all()
+        sample_size = len(recent)
+        failures = sum(1 for (name,) in recent if name == "failed")
+        min_sample = max(1, int(os.getenv("OTA_ROLLOUT_AUTO_PAUSE_MIN_SAMPLE", "20")))
+        failure_threshold = min(1.0, max(0.01, float(os.getenv("OTA_ROLLOUT_AUTO_PAUSE_FAILURE_RATE", "0.10"))))
+        if sample_size >= min_sample and failures / sample_size >= failure_threshold:
+            state.status = "paused"
+            state.updated_at = datetime.now(timezone.utc)
+            state.updated_by = "system:auto-pause"
+            db.add(AuditEvent(
+                id=str(uuid.uuid4()), actor="system", action="rollout.auto_paused",
+                target_type="channel", target_id=channel.id,
+                details=f"build_id={build.id}; sample_size={sample_size}; failures={failures}; failure_rate={failures / sample_size:.4f}; threshold={failure_threshold:.4f}",
+            ))
+            db.commit()
+            auto_paused = True
+    return {"accepted": True, "duplicate": False, "auto_paused": auto_paused}
 
 
 @app.get("/api/v1/channels/{channel_id}/rollout/metrics")
@@ -706,9 +729,12 @@ def get_rollout_metrics(channel_id: str, _: AdminUser = Depends(current_admin),
         counts[event_name] = counts.get(event_name, 0) + 1
         devices.add(install_hash)
     attempts = counts["installed"] + counts["failed"]
+    threshold = min(1.0, max(0.01, float(os.getenv("OTA_ROLLOUT_AUTO_PAUSE_FAILURE_RATE", "0.10"))))
+    min_sample = max(1, int(os.getenv("OTA_ROLLOUT_AUTO_PAUSE_MIN_SAMPLE", "20")))
     return {"channel_id": channel_id, "artifact_id": state.build_id, **counts,
-            "unique_devices": len(devices),
-            "failure_rate": round(counts["failed"] / attempts, 4) if attempts else None}
+            "unique_devices": len(devices), "sample_size": attempts,
+            "failure_rate": round(counts["failed"] / attempts, 4) if attempts else None,
+            "auto_pause_failure_rate": threshold, "auto_pause_min_sample": min_sample}
 
 
 @app.get("/api/v1/builds", response_model=list[BuildSummary])
