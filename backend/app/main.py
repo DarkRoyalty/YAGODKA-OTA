@@ -326,8 +326,8 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     rollout = db.get(RolloutState, channel.id)
     rollout_payload = {
         "status": rollout.status if rollout and rollout.build_id == build.id else "not_started",
-        "stage": rollout.stage if rollout and rollout.build_id == build.id else "100",
-        "percent": rollout.percent if rollout and rollout.build_id == build.id else 100,
+        "stage": rollout.stage if rollout and rollout.build_id == build.id else "internal",
+        "percent": rollout.percent if rollout and rollout.build_id == build.id else 0,
         "cohort_salt": rollout.cohort_salt if rollout and rollout.build_id == build.id else "",
     }
     payload = {
@@ -524,7 +524,7 @@ ROLLOUT_STAGES = [("internal", 0), ("5", 5), ("25", 25), ("50", 50), ("100", 100
 def rollout_response(state: RolloutState | None, channel: ChannelRecord) -> dict:
     if state is None:
         return {"channel_id": channel.id, "build_id": channel.current_build_id,
-                "stage": "not_started", "percent": 100, "status": "not_started",
+                "stage": "internal", "percent": 0, "status": "not_started",
                 "started_at": None, "updated_at": None, "updated_by": None,
                 "next_stage": "internal"}
     index = next((i for i, item in enumerate(ROLLOUT_STAGES) if item[0] == state.stage), 4)
