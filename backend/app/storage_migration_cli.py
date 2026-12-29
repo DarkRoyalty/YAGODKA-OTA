@@ -20,6 +20,13 @@ from app.upload_storage import (
 )
 
 
+def _open_stream(storage_key: str):
+    provider, source, size = open_artifact(storage_key)
+    if provider == "local":
+        return provider, source.open("rb"), size
+    return provider, source, size
+
+
 def _digest_stream(source, destination=None) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
@@ -47,7 +54,7 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
     source = None
     temp_fd_open = True
     try:
-        provider, source, _ = open_artifact(build.storage_key)
+        provider, source, _ = _open_stream(build.storage_key)
         if provider != source_provider:
             raise RuntimeError("Source provider changed while preparing migration")
         with os.fdopen(temp_fd, "wb") as temp_file:
@@ -63,7 +70,7 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
 
         target_key = commit_upload(temp_path, f"{build.id}.apk", provider=target_provider)
 
-        target_provider_actual, target_stream, target_size = open_artifact(target_key)
+        target_provider_actual, target_stream, target_size = _open_stream(target_key)
         try:
             target_hash, streamed_size = _digest_stream(target_stream)
         finally:
