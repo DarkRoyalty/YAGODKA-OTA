@@ -24,6 +24,24 @@ class ChannelRecord(Base):
     )
 
 
+class RolloutState(Base):
+    __tablename__ = "rollout_states"
+    __table_args__ = (
+        CheckConstraint("stage IN ('internal', '5', '25', '50', '100')", name="ck_rollout_stage"),
+        CheckConstraint("status IN ('active', 'paused', 'completed', 'rolled_back')", name="ck_rollout_status"),
+        CheckConstraint("percent IN (0, 5, 25, 50, 100)", name="ck_rollout_percent"),
+    )
+
+    channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id"), primary_key=True)
+    build_id: Mapped[str] = mapped_column(ForeignKey("builds.id"), nullable=False)
+    stage: Mapped[str] = mapped_column(String(16), nullable=False, default="internal")
+    percent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
 class Build(Base):
     __tablename__ = "builds"
     __table_args__ = (UniqueConstraint("sha256", name="uq_builds_sha256"),)
