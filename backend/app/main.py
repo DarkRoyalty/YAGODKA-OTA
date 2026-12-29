@@ -495,6 +495,12 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
         target_type="channel", target_id=channel.id,
         details=f"from_build_id={current}; to_build_id={target.id}",
     ))
+    rollout = db.get(RolloutState, channel.id)
+    if rollout and rollout.status in {"active", "paused", "completed"}:
+        rollout.status = "rolled_back"
+        rollout.updated_at = datetime.now(timezone.utc)
+        rollout.updated_by = user.username
+        audit_rollout(db, user, channel.id, "rolled_back", rollout)
     db.commit()
     return {"channel_id": channel.id, "current_build": target.id,
             "previous_build": current, "publication_id": publication.id}
