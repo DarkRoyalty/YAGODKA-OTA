@@ -106,6 +106,9 @@ def test_owner_can_list_and_disable_admin_and_revoke_sessions():
     target = "auth-account-target"
     _create_admin(owner, "owner")
     _create_admin(target, "admin")
+    target_client = TestClient(app)
+    target_login = target_client.post("/api/v1/auth/login", json={"username": target, "password": "correct horse battery staple"})
+    assert target_login.status_code == 200
     with TestClient(app) as owner_client:
         owner_login = owner_client.post("/api/v1/auth/login", json={"username": owner, "password": "correct horse battery staple"})
         assert owner_login.status_code == 200
@@ -124,8 +127,10 @@ def test_owner_can_list_and_disable_admin_and_revoke_sessions():
         assert target_user.disabled is True
         assert db.query(AdminSession).filter(
             AdminSession.admin_user_id == target_user.id,
-            AdminSession.revoked_at.is_(None),
-        ).count() == 0
+            AdminSession.revoked_at.is_not(None),
+        ).count() == 1
+    assert target_client.get("/api/v1/auth/me").status_code == 401
+    target_client.close()
 
 
 def test_non_owner_cannot_manage_admin_accounts():
