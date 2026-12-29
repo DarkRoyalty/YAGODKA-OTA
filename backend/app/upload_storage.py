@@ -69,18 +69,33 @@ def _safe_object_key(value: str) -> str:
     return key
 
 
-def commit_upload(temp_path: Path, storage_name: str) -> str:
+def commit_upload(temp_path: Path, storage_name: str, provider: str | None = None) -> str:
     name = _safe_object_key(storage_name)
-    provider = _provider()
+    provider = provider or _provider()
+    if provider not in {"local", "s3"}:
+        raise ValueError("Unsupported artifact storage provider")
     if provider == "local":
         destination = storage_root() / name
-        os.replace(temp_path, destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Hard-link creation is atomic and refuses to overwrite an existing immutable artifact.
+        os.link(temp_path, destination)
+        Path(temp_path).unlink(missing_ok=True)
         return _LOCAL_PREFIX + name
 
     client, bucket = _s3_client()
     prefix = os.getenv("OTA_S3_PREFIX", "yagodka-ota/artifacts").strip().strip("/")
     object_key = f"{prefix}/{name}" if prefix else name
     object_key = _safe_object_key(object_key)
+    try:
+        client.head_object(Bucket=bucket, Key=object_key)
+    except Exception as exc:
+        response = getattr(exc, "response", {})
+        error = response.get("Error", {}) if isinstance(response, dict) else {}
+        code = str(error.get("Code", ""))
+        if code not in {"404", "NoSuchKey", "NotFound"}:
+            raise
+    else:
+        raise FileExistsError("Immutable S3 artifact already exists")
     client.upload_file(
         str(temp_path), bucket, object_key,
         ExtraArgs={"ContentType": "application/vnd.android.package-archive", "Metadata": {"immutable": "true"}},
