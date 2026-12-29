@@ -112,7 +112,13 @@ def auth_logout(request: Request, response: Response, user: AdminUser = Depends(
     return {"status": "logged_out"}
 
 
-def require_owner(user: AdminUser = Depends(require_admin)) -> AdminUser:
+def require_owner(user: AdminUser = Depends(current_admin)) -> AdminUser:
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Owner role required")
+    return user
+
+
+def require_owner_csrf(user: AdminUser = Depends(require_csrf)) -> AdminUser:
     if user.role != "owner":
         raise HTTPException(status_code=403, detail="Owner role required")
     return user
@@ -120,7 +126,7 @@ def require_owner(user: AdminUser = Depends(require_admin)) -> AdminUser:
 
 @app.post("/api/v1/admins/{admin_id}/role")
 def update_admin_role(admin_id: str, payload: RoleUpdate,
-                      actor: AdminUser = Depends(require_owner),
+                      actor: AdminUser = Depends(require_owner_csrf),
                       db: Session = Depends(get_db)):
     target = db.get(AdminUser, admin_id)
     if target is None:
