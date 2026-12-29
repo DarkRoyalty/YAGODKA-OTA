@@ -60,11 +60,11 @@ def _check_login_limit(db: Session, key: str) -> LoginRateLimit:
         row = LoginRateLimit(key=key, window_started_at=now, attempts=0, blocked_until=None)
         db.add(row)
         db.flush()
-    if row.window_started_at < now - timedelta(minutes=15):
+    if _as_utc(row.window_started_at) < now - timedelta(minutes=15):
         row.window_started_at = now
         row.attempts = 0
         row.blocked_until = None
-    if row.blocked_until and row.blocked_until > now:
+    if row.blocked_until and _as_utc(row.blocked_until) > now:
         raise HTTPException(status_code=429, detail="Too many login attempts")
     return row
 
