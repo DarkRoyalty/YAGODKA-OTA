@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile\nfrom fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication\nfrom app.manifest_signing import sign_manifest\nfrom app.upload_storage import storage_root
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
@@ -203,6 +203,56 @@ def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
     records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
     return [Channel(id=r.id, track=r.track, variant=r.variant, current_build=r.current_build_id,
                     status="published" if r.current_build_id else "empty") for r in records]
+
+
+@app.get("/api/v1/manifest/{channel_id}")
+def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.current_build_id is None:
+        raise HTTPException(status_code=404, detail="No build is published to this channel")
+    build = db.get(Build, channel.current_build_id)
+    if build is None or build.variant != channel.variant:
+        raise HTTPException(status_code=503, detail="Published artifact registry is inconsistent")
+    private_key = os.getenv("OTA_MANIFEST_PRIVATE_KEY_B64", "").strip()
+    if not private_key:
+        raise HTTPException(status_code=503, detail="Manifest signing is not configured")
+    payload = {
+        "manifest_version": 1,
+        "channel_id": channel.id,
+        "artifact_id": build.id,
+        "variant": build.variant,
+        "package_id": build.package_id,
+        "version_name": build.version_name,
+        "version_code": build.version_code,
+        "size_bytes": build.size_bytes,
+        "sha256": build.sha256,
+        "signing_certificate_sha256": build.signing_certificate_sha256,
+        "download_path": f"/api/v1/artifacts/{build.id}/download",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        return sign_manifest(payload, private_key, os.getenv("OTA_MANIFEST_KEY_ID", "primary"))
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/artifacts/{build_id}/download")
+def download_artifact(build_id: str, db: Session = Depends(get_db)):
+    build = db.get(Build, build_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    root = storage_root().resolve()
+    artifact_path = (root / build.storage_key).resolve()
+    if artifact_path.parent != root or artifact_path.suffix.lower() != ".apk" or not artifact_path.is_file():
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+    return FileResponse(
+        artifact_path,
+        media_type="application/vnd.android.package-archive",
+        filename=build.file_name,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 class PublishRequest(BaseModel):
