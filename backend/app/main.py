@@ -1,14 +1,26 @@
+import hashlib
+import hmac
+import os
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.apk_inspector import inspect_apk
 from app.database import get_db, initialize_database
-from app.models import Build, ChannelRecord
+from app.models import AuditEvent, Build, ChannelRecord
+from app.upload_storage import commit_upload, create_upload_temp, delete_file
+
+UPLOAD_TOKEN = os.getenv("OTA_UPLOAD_TOKEN", "")
+MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
+UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
 @asynccontextmanager
@@ -19,7 +31,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="YAGODKA OTA API",
-    version="0.3.0",
+    version="0.4.0",
     description="Release control API for YAGODKA NEXT Android applications.",
     lifespan=lifespan,
 )
@@ -28,8 +40,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=False,
-    allow_methods=["GET"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-OTA-Upload-Token"],
 )
 
 Variant = Literal["akane", "vk-stock"]
@@ -94,12 +106,87 @@ def list_builds(
 
 @app.get("/api/v1/builds/{build_id}", response_model=BuildSummary)
 def get_build(build_id: str, db: Session = Depends(get_db)) -> Build:
-    from fastapi import HTTPException
-
     build = db.get(Build, build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Build not found")
     return build
+
+
+@app.post("/api/v1/builds", response_model=BuildSummary, status_code=201)
+async def upload_build(
+    variant: Variant = Form(...),
+    file: UploadFile = File(...),
+    x_ota_upload_token: str | None = Header(default=None, alias="X-OTA-Upload-Token"),
+    db: Session = Depends(get_db),
+) -> Build:
+    if not UPLOAD_TOKEN:
+        raise HTTPException(status_code=503, detail="APK upload is not configured")
+    if not x_ota_upload_token or not hmac.compare_digest(x_ota_upload_token, UPLOAD_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid upload credentials")
+    original_name = Path(file.filename or "upload.apk").name
+    if not original_name.lower().endswith(".apk"):
+        raise HTTPException(status_code=415, detail="Only .apk files are accepted")
+    if MAX_UPLOAD_BYTES < 1:
+        raise HTTPException(status_code=503, detail="APK upload size limit is not configured")
+
+    fd, temp_path = create_upload_temp()
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as output:
+            while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit")
+                digest.update(chunk)
+                output.write(chunk)
+        if size == 0:
+            raise HTTPException(status_code=400, detail="Uploaded APK is empty")
+
+        try:
+            metadata = inspect_apk(temp_path)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"APK validation failed: {exc}") from exc
+
+        sha256 = digest.hexdigest()
+        if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
+            raise HTTPException(status_code=409, detail="This APK artifact is already registered")
+
+        build_id = str(uuid.uuid4())
+        storage_name = f"{build_id}.apk"
+        stored_path = commit_upload(temp_path, storage_name)
+        build = Build(
+            id=build_id,
+            version_name=metadata.version_name,
+            version_code=metadata.version_code,
+            variant=variant,
+            package_id=metadata.package_id,
+            file_name=original_name[:255],
+            storage_key=storage_name,
+            size_bytes=size,
+            sha256=sha256,
+            signing_certificate_sha256=metadata.certificate_sha256,
+        )
+        db.add(build)
+        db.add(AuditEvent(
+            id=str(uuid.uuid4()),
+            actor="upload-token",
+            action="artifact.uploaded",
+            target_type="build",
+            target_id=build_id,
+            details=f"variant={variant}; sha256={sha256}; size_bytes={size}",
+        ))
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            delete_file(stored_path)
+            raise HTTPException(status_code=409, detail="Artifact conflicts with an existing registry entry") from exc
+        db.refresh(build)
+        return build
+    finally:
+        delete_file(temp_path)
+        await file.close()
 
 
 @app.get("/api/v1/meta")
@@ -108,5 +195,5 @@ def metadata() -> dict[str, str]:
         "service": "YAGODKA OTA",
         "api_version": "v1",
         "server_time": datetime.now(timezone.utc).isoformat(),
-        "environment": "development",
+        "environment": os.getenv("APP_ENV", "development"),
     }
