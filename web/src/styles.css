@@ -54,3 +54,12 @@
 
 .github-asset-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.github-asset-actions select{background:#15101a;border:1px solid #ffffff1a;border-radius:6px;color:#e8ddea;padding:7px;font:9px 'DM Sans'}.github-asset-actions button{border:1px solid #c45aa755;border-radius:6px;background:#bd4a9b18;color:#f0cce8;padding:7px 10px;font:600 9px 'DM Sans';cursor:pointer}.github-asset-actions button:disabled{opacity:.45;cursor:wait}
 .readiness-line{display:grid;gap:4px;padding:8px 10px;margin-top:8px;border:1px solid #ffffff12;border-radius:6px;background:#ffffff04;color:#a994ad;font-size:9px}.readiness-line b{font-size:8px;letter-spacing:1px;color:#e3c2de}.readiness-line span{font-size:9px;color:#aa9aaf}.readiness-line small{font-size:8px;color:#d4a0a9;overflow-wrap:anywhere}.readiness-line.ready{border-color:#5cae8c35}.readiness-line.ready b{color:#85d5ae}.readiness-line.blocked{border-color:#d36d6d55}.readiness-line.blocked b{color:#f18d9a}
+/* Staged rollout controls */
+.rollout-panel{margin:18px 0 16px;padding:15px;border:1px solid rgba(255,140,220,.16);border-radius:13px;background:rgba(255,255,255,.025)}
+.rollout-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rollout-head>div{display:grid;gap:4px}.rollout-head b{font-size:12px;color:#f5e8f4}.rollout-head span,.rollout-note{font-size:10px;color:#9e8d9f}.rollout-head strong{font-size:19px;color:#f58bd4;font-variant-numeric:tabular-nums}
+.rollout-track{height:6px;margin:12px 0 9px;border-radius:20px;background:rgba(255,255,255,.08);overflow:hidden}
+.rollout-track i{display:block;height:100%;border-radius:20px;background:linear-gradient(90deg,#ff4db8,#b03ae0,#7a2bd9);transition:width .25s ease}
+.rollout-stages{display:flex;justify-content:space-between;gap:6px}.rollout-stages span{font-size:9px;color:#75677a}.rollout-stages span.reached{color:#f18acb}
+.rollout-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}.rollout-actions button{border:1px solid rgba(255,140,220,.22);border-radius:8px;padding:7px 10px;background:rgba(176,58,224,.12);color:#f3d9ef;font-size:10px;cursor:pointer}.rollout-actions button:disabled{opacity:.4;cursor:not-allowed}.rollout-actions button.danger{border-color:rgba(255,110,130,.3);background:rgba(180,45,75,.12);color:#ffb5c3}
+.rollout-note{display:block;line-height:1.55;margin-top:10px}
