@@ -79,7 +79,7 @@ Verified APK artifacts are immutable. An owner or admin can publish a matching v
 
 ### Signed updater manifests
 
-The public endpoint `GET /api/v1/manifest/{channel_id}` returns a canonical JSON payload and an Ed25519 signature. The payload identifies the currently published immutable artifact and includes its version, package ID, SHA-256, APK signer fingerprint, size and download path. The corresponding APK is available from `GET /api/v1/artifacts/{build_id}/download`; the response is immutable-cacheable because artifact IDs never change.
+The public endpoint `GET /api/v1/manifest/{channel_id}` returns a JSON payload, its exact canonical UTF-8 bytes as `signed_payload_b64`, and an Ed25519 signature. The updater must verify the signature over the decoded `signed_payload_b64` bytes first, then parse those same bytes as JSON; it must not reconstruct JSON for signature verification. The payload identifies the currently published immutable artifact and includes its version, package ID, SHA-256, APK signer fingerprint, size and download path. The corresponding APK is available from `GET /api/v1/artifacts/{build_id}/download`; the response is immutable-cacheable because artifact IDs never change.
 
 Generate a key pair locally from the backend directory:
 
