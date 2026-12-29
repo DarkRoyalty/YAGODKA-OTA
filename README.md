@@ -137,3 +137,21 @@ The Android updater can report `downloaded`, `installed` and `failed` events to 
 The authenticated channel metrics endpoint is `GET /api/v1/channels/{channel_id}/rollout/metrics`. It reports unique installations, downloads, successful installs, failures and the failure rate for the current rollout artifact. Configure automatic pause with `OTA_ROLLOUT_AUTO_PAUSE_FAILURE_RATE` (default 0.10) and `OTA_ROLLOUT_AUTO_PAUSE_MIN_SAMPLE` (default 20). Once the minimum completed-install sample is reached, a failure rate at or above the threshold automatically pauses an active rollout and writes a system audit event. It never automatically rolls back an artifact.
 
 Telemetry is optional until the Android updater sends events. Without `OTA_TELEMETRY_HASH_KEY`, the ingestion endpoint fails closed with HTTP 503; rollout control and signed manifests remain available.
+
+
+## YAGODKA OTA updater
+
+The application contains an optional signed OTA checker and staged-rollout client. It is disabled unless the following Gradle properties are supplied locally or through the protected build environment:
+
+```properties
+YAGODKA_OTA_BASE_URL=https://ota.example.com
+YAGODKA_OTA_MANIFEST_PUBLIC_KEY_B64=<pinned-public-key-from-OTA-key-generation>
+YAGODKA_OTA_CHANNEL=stable-akane
+YAGODKA_OTA_VARIANT=akane
+```
+
+Generate the Ed25519 keypair using `backend/app/manifest_keys.py` in the YAGODKA OTA repository. Store only the private key in the OTA backend secret `OTA_MANIFEST_PRIVATE_KEY_B64`; pin the matching public key in `YAGODKA_OTA_MANIFEST_PUBLIC_KEY_B64` for the Android build. Do not commit either deployment configuration or private key. The manifest key ID is currently pinned as `primary`.
+
+The updater verifies the Ed25519 signature over the exact signed payload bytes, checks channel, package ID, variant and increasing versionCode, applies a stable SHA-256 device cohort using the signed rollout salt, downloads only from the configured HTTPS host, verifies APK size, SHA-256 and signing-certificate fingerprint, and then opens Android's system package installer. It never performs a silent install. Internal/test rollout is available only to debug builds; release builds enter the percentage cohort stages.
+
+A random installation UUID is stored locally and sent only with rollout telemetry. The OTA backend HMAC-hashes it before persistence. A successful installation is reported on the next app launch after the installed versionCode reaches the pending target. Set the OTA telemetry HMAC key on the backend to enable reporting.
