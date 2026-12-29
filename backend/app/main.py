@@ -160,7 +160,7 @@ def list_admins(actor: AdminUser = Depends(require_owner), db: Session = Depends
 
 @app.patch("/api/v1/admins/{admin_id}")
 def update_admin_account(admin_id: str, payload: AdminAccountUpdate,
-                         actor: AdminUser = Depends(require_owner),
+                         actor: AdminUser = Depends(require_owner_csrf),
                          db: Session = Depends(get_db)):
     target = db.get(AdminUser, admin_id)
     if target is None:
