@@ -1,13 +1,17 @@
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.database import get_db, initialize_database
+from app.models import ChannelRecord
 
 app = FastAPI(
     title="YAGODKA OTA API",
-    version="0.1.0",
+    version="0.2.0",
     description="Release control API for YAGODKA NEXT Android applications.",
 )
 
@@ -31,12 +35,9 @@ class Channel(BaseModel):
     status: Literal["empty", "published"] = "empty"
 
 
-CHANNELS = [
-    Channel(id="stable-akane", track="stable", variant="akane"),
-    Channel(id="stable-vk-stock", track="stable", variant="vk-stock"),
-    Channel(id="beta-akane", track="beta", variant="akane"),
-    Channel(id="beta-vk-stock", track="beta", variant="vk-stock"),
-]
+@app.on_event("startup")
+def startup() -> None:
+    initialize_database()
 
 
 @app.get("/health")
@@ -45,8 +46,18 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/v1/channels", response_model=list[Channel])
-def list_channels() -> list[Channel]:
-    return CHANNELS
+def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
+    records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
+    return [
+        Channel(
+            id=record.id,
+            track=record.track,
+            variant=record.variant,
+            current_build=None,
+            status="published" if record.current_build_id else "empty",
+        )
+        for record in records
+    ]
 
 
 @app.get("/api/v1/meta")
