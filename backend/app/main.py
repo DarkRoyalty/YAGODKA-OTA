@@ -352,6 +352,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
 
 class PublishRequest(BaseModel):
     build_id: str
+    allow_non_increasing_version: bool = False
 
 
 @app.post("/api/v1/channels/{channel_id}/publish")
@@ -365,6 +366,12 @@ def publish_build(channel_id: str, payload: PublishRequest,
         raise HTTPException(status_code=404, detail="Build artifact not found")
     if build.variant != channel.variant:
         raise HTTPException(status_code=422, detail="Build variant does not match the selected channel")
+    readiness = release_readiness(channel_id, payload.build_id, user, db)
+    if not readiness["can_publish"]:
+        failed = ", ".join(readiness["blocking_checks"])
+        raise HTTPException(status_code=409, detail=f"Release readiness checks failed: {failed}")
+    if readiness["version_relation"] in {"downgrade", "same-version"} and not payload.allow_non_increasing_version:
+        raise HTTPException(status_code=409, detail="Publishing a downgrade or same-version artifact requires explicit confirmation")
     previous = channel.current_build_id
     publication = Publication(
         id=str(uuid.uuid4()), channel_id=channel.id, build_id=build.id,
