@@ -51,3 +51,5 @@
 .storage-provider-note{display:grid;gap:6px;margin-top:12px;border-top:1px solid #ffffff12}
 .storage-provider-note b{font-size:10px;color:#e5c4dd}
 @media(max-width:700px){.storage-metrics{grid-template-columns:repeat(2,1fr)}.github-asset{align-items:flex-start;flex-direction:column}.storage-state{align-items:flex-start;flex-direction:column}}
+
+.github-asset-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.github-asset-actions select{background:#15101a;border:1px solid #ffffff1a;border-radius:6px;color:#e8ddea;padding:7px;font:9px 'DM Sans'}.github-asset-actions button{border:1px solid #c45aa755;border-radius:6px;background:#bd4a9b18;color:#f0cce8;padding:7px 10px;font:600 9px 'DM Sans';cursor:pointer}.github-asset-actions button:disabled{opacity:.45;cursor:wait}
