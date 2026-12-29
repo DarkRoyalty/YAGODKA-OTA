@@ -8,11 +8,11 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 - PostgreSQL persistence with SQLAlchemy and Alembic migrations.
 - Four seeded release channels: stable/beta × akane/vk-stock.
 - Read-only APK registry endpoints with filtering and pagination.
-- Private local artifact storage and a token-gated APK import endpoint.
+- Private local artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
 - APK archive/manifest inspection, version metadata extraction, SHA-256 calculation, Android `apksigner verify` cryptographic verification and trusted per-variant package/certificate allowlists.
 - CI checks backend migrations/tests and frontend production build.
 
-The APK import endpoint is disabled until `OTA_UPLOAD_TOKEN` is configured. Uploading an APK only registers an immutable artifact; it does not publish to a channel.
+APK import requires an authenticated `owner` or `admin` session and a valid CSRF token. Uploading an APK only registers an immutable artifact; it does not publish to a channel.
 
 ## Release channels
 
