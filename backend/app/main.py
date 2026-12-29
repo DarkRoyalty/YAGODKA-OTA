@@ -87,12 +87,18 @@ def auth_login(payload: LoginRequest, request: Request, response: Response, db: 
 
 
 @app.get("/api/v1/auth/me")
-def auth_me(request: Request, user: AdminUser = Depends(current_admin), db: Session = Depends(get_db)):
+def auth_me(user: AdminUser = Depends(current_admin)):
+    return {"id": user.id, "username": user.username, "role": user.role}
+
+
+@app.post("/api/v1/auth/csrf")
+def issue_csrf(request: Request, user: AdminUser = Depends(current_admin), db: Session = Depends(get_db)):
+    require_origin(request)
     session = request.state.admin_session
     csrf_token = __import__("secrets").token_urlsafe(32)
     session.csrf_hash = _digest(csrf_token)
     db.commit()
-    return {"id": user.id, "username": user.username, "role": user.role, "csrf_token": csrf_token}
+    return {"csrf_token": csrf_token}
 
 
 @app.post("/api/v1/auth/logout")
