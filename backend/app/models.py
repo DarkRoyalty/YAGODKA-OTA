@@ -76,6 +76,7 @@ class AdminUser(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     totp_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
+    totp_pending_secret_encrypted: Mapped[str | None] = mapped_column(String(512))
 
 
 class AdminSession(Base):
