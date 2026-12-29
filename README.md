@@ -127,7 +127,9 @@ A published artifact can be released gradually per channel. Start a rollout at *
 
 The dashboard can pause or resume a rollout, advance one stage at a time, or stop and roll the channel pointer back to the previous publication. A normal channel rollback also marks an active rollout as rolled back. Rollout start requires the selected artifact to already be published to that channel and to pass the existing readiness checks.
 
-**Important integration boundary:** this repository currently publishes signed rollout metadata, but the Android updater must still implement stable device bucketing and honor the percentage/stage before staged delivery is enforced on devices. Until that client integration is shipped, the percentage is an administrative release plan, not a server-enforced audience filter. No installation-success, crash-rate or device telemetry is currently connected, so automatic health-based progression is intentionally not claimed; progression and pause are manual.
+**Android integration status:** the YAGODKA NEXT source now contains a client that verifies the signed manifest, computes a stable SHA-256 device cohort from the installation UUID + channel + signed salt, applies rollout percentages, validates the APK package/signing certificate/hash, and opens Android's system installer. It remains disabled until the Android build receives `YAGODKA_OTA_BASE_URL` and the pinned public key as Gradle properties, then ships to users. Internal/test is debug-build-only.
+
+The Android updater also reports anonymous download/install/failure events. The backend stores only an HMAC hash of the installation UUID. Once `OTA_TELEMETRY_HASH_KEY` is configured and clients ship, the dashboard shows real metrics and can automatically pause an active rollout when the configured failure threshold is crossed. It does not automatically roll back.
 
 
 ### Rollout telemetry and automatic pause
