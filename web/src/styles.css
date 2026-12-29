@@ -12,3 +12,42 @@
 .mfa-panel{margin:0 0 24px}.mfa-action{margin-top:16px}.mfa-enrollment,.mfa-disable{margin-top:15px;display:grid;gap:10px}.mfa-enrollment p{font-size:10px;color:#a994ad;margin:0}.mfa-enrollment code{display:block;overflow-wrap:anywhere;padding:12px;border:1px dashed #b95d9a66;border-radius:8px;background:#100c15;color:#f2c4e3;font-size:12px;letter-spacing:1px}.mfa-enrollment textarea{width:100%;min-height:56px;resize:vertical;padding:10px;border:1px solid #ffffff19;border-radius:8px;background:#100c15;color:#cdb9d0;font:10px ui-monospace,monospace}.mfa-enrollment label,.mfa-disable label{display:block;color:#a994ad;font-size:9px;font-weight:700;letter-spacing:1px}.mfa-enrollment input,.mfa-disable input{display:block;width:min(260px,100%);margin-top:8px;padding:11px;border:1px solid #ffffff19;border-radius:8px;background:#100c15;color:#f5eff8;font:13px 'DM Sans';letter-spacing:3px}.mfa-disable{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
 
 .audit-panel{margin:0 0 24px}.audit-row{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;padding:13px 0;border-top:1px solid #ffffff0d}.audit-row>div{min-width:0}.audit-row b,.audit-row span,.audit-row small{display:block}.audit-row b{font-size:10px;color:#ead9e9;text-transform:capitalize}.audit-row span{font-size:9px;color:#918397;margin-top:4px;overflow-wrap:anywhere}.audit-row small{font-size:9px;color:#b29bb4;margin-top:6px;overflow-wrap:anywhere}.audit-row time{flex-shrink:0;color:#8f8095;font-size:9px}@media(max-width:700px){.audit-row{flex-direction:column;gap:6px}}
+
+
+/* GitHub Releases and storage workspace */
+.content[data-page="GitHub"] > :not(.eyebrow):not(.page-heading):not(.github-panel),
+.content[data-page="FTP / Storage"] > :not(.eyebrow):not(.page-heading):not(.storage-panel),
+.content[data-page="History"] > :not(.eyebrow):not(.page-heading):not(.audit-panel){display:none}
+.github-panel,.storage-panel{margin-top:4px}
+.integration-status,.storage-state{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 0;border-bottom:1px solid #ffffff12;font-size:10px;color:#a994ad}
+.status-good,.status-warn{font-size:8px;font-weight:700;letter-spacing:1px;padding:6px 9px;border-radius:5px;background:#1a3b30;color:#79d4ae}
+.status-warn{background:#47351e;color:#e9c27c}
+.integration-empty,.storage-note,.storage-provider-note{font-size:10px;line-height:1.7;color:#9a8ba0;padding:17px 0}
+.integration-empty code,.storage-note code{color:#efb8dc;background:#ffffff0b;padding:3px 5px;border-radius:4px}
+.github-release{padding:17px 0;border-bottom:1px solid #ffffff12}
+.github-release-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.github-release-head b,.github-release-head span,.github-asset b,.github-asset span{display:block}
+.github-release-head b{font:600 13px 'Space Grotesk';color:#f0e2f0}
+.github-release-head span,.github-asset span{font-size:9px;color:#93849b;margin-top:5px}
+.github-release p{font-size:10px;line-height:1.6;color:#a99bae;white-space:pre-wrap;overflow-wrap:anywhere;max-height:110px;overflow:auto}
+.github-release small{font-size:9px;color:#84758b}
+.release-flags{display:flex;gap:6px}.release-flags i{font-style:normal;font-size:8px;color:#d4a0ed;background:#32213e;padding:5px 7px;border-radius:4px}
+.github-assets{display:grid;gap:7px;margin:12px 0}
+.github-asset{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #ffffff10;border-radius:7px;background:#ffffff04}
+.github-asset b{font-size:10px;color:#e8ddea;overflow-wrap:anywhere}
+.github-asset a,.release-link{font-size:9px;color:#dc91c4;text-decoration:none;white-space:nowrap}
+.release-link{display:inline-block;margin-top:7px}
+.storage-state{justify-content:space-between}
+.storage-state b{font-size:11px;color:#e9ddeb}
+.storage-state>span:last-child{font-size:9px;color:#93849b}
+.storage-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:20px 0}
+.storage-metrics>div{padding:14px;border:1px solid #ffffff10;border-radius:8px;background:#ffffff04}
+.storage-metrics small,.storage-metrics b{display:block}
+.storage-metrics small{font-size:8px;letter-spacing:1px;color:#93849b}
+.storage-metrics b{font:600 19px 'Space Grotesk';margin-top:9px;color:#f0e4f0}
+.capacity-track{height:7px;border-radius:10px;background:#ffffff12;overflow:hidden}
+.capacity-track i{display:block;height:100%;border-radius:10px;background:linear-gradient(90deg,#d94e9f,#984bd0)}
+.storage-note{padding:10px 0}
+.storage-provider-note{display:grid;gap:6px;margin-top:12px;border-top:1px solid #ffffff12}
+.storage-provider-note b{font-size:10px;color:#e5c4dd}
+@media(max-width:700px){.storage-metrics{grid-template-columns:repeat(2,1fr)}.github-asset{align-items:flex-start;flex-direction:column}.storage-state{align-items:flex-start;flex-direction:column}}
