@@ -83,3 +83,65 @@ def list_releases(limit: int = 20) -> list[dict]:
             "assets": assets,
         })
     return releases
+
+
+def download_release_asset(asset_id: int, destination, max_bytes: int) -> tuple[str, int, str]:
+    """Download a single APK asset from the configured repository with strict size bounds."""
+    import hashlib
+    from pathlib import Path
+    from urllib.parse import unquote
+
+    config = configuration()
+    if not config["configured"]:
+        raise GitHubIntegrationError("GitHub repository is not configured")
+    if asset_id < 1:
+        raise GitHubIntegrationError("Invalid GitHub release asset ID")
+    url = f"https://api.github.com/repos/{config['repository']}/releases/assets/{asset_id}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "YAGODKA-OTA",
+    }
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with urlopen(Request(url, headers=headers), timeout=15) as response:
+            metadata = json.loads(response.read(256 * 1024))
+        if not isinstance(metadata, dict):
+            raise GitHubIntegrationError("GitHub returned invalid asset metadata")
+        filename = Path(unquote(str(metadata.get("name", "")))).name
+        expected_size = metadata.get("size")
+        if not filename.lower().endswith(".apk"):
+            raise GitHubIntegrationError("Selected GitHub asset is not an APK file")
+        if not isinstance(expected_size, int) or expected_size < 1:
+            raise GitHubIntegrationError("GitHub asset has an invalid size")
+        if expected_size > max_bytes:
+            raise GitHubIntegrationError("GitHub APK exceeds the configured upload size limit")
+        download_headers = dict(headers)
+        download_headers["Accept"] = "application/octet-stream"
+        digest = hashlib.sha256()
+        size = 0
+        with urlopen(Request(url, headers=download_headers), timeout=60) as response, open(destination, "wb") as output:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes or size > expected_size:
+                    raise GitHubIntegrationError("Downloaded GitHub asset exceeded its declared size")
+                digest.update(chunk)
+                output.write(chunk)
+        if size != expected_size:
+            raise GitHubIntegrationError("Downloaded GitHub asset size does not match GitHub metadata")
+        return filename, size, digest.hexdigest()
+    except HTTPError as exc:
+        if exc.code == 404:
+            raise GitHubIntegrationError("GitHub release asset was not found") from exc
+        if exc.code == 403:
+            raise GitHubIntegrationError("GitHub API rate limit or repository access denied") from exc
+        raise GitHubIntegrationError(f"GitHub asset API returned HTTP {exc.code}") from exc
+    except (URLError, TimeoutError) as exc:
+        raise GitHubIntegrationError("Could not download the GitHub release asset") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        raise GitHubIntegrationError("GitHub release asset response could not be processed") from exc
