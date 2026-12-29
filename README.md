@@ -70,3 +70,8 @@ The API exposes `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/
 ### Managing administrator accounts
 
 The owner can list accounts with `GET /api/v1/admins` and update a role or disable/enable an account with `PATCH /api/v1/admins/{admin_id}`. These mutation requests require the current session's `X-CSRF-Token`. Disabling an account revokes all of its active sessions. The API prevents demoting or disabling the last active owner. The dashboard exposes these controls only to owner accounts. Account provisioning remains a backend CLI operation; public registration is intentionally unavailable.
+
+
+### Publishing and rollback
+
+Verified APK artifacts are immutable. An owner or admin can publish a matching variant to a release channel with `POST /api/v1/channels/{channel_id}/publish` and JSON `{"build_id":"..."}`. The operation updates only the channel's current-artifact pointer and records a publication plus audit event; it does not rewrite the APK. `POST /api/v1/channels/{channel_id}/rollback` moves the pointer to the previous publication. Both operations require an authenticated owner/admin session and a valid CSRF token. The channel list exposes the current artifact ID. The dashboard can select compatible registered artifacts and trigger publish/rollback.
