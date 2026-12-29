@@ -124,6 +124,26 @@ S3 objects are uploaded under immutable UUID-based keys and remain private: the 
 
 Every registry key includes its provider identity (`local:` or `s3:`), and unprefixed historical keys are interpreted as local. Changing the configured default provider therefore does not redirect existing artifacts. Switching providers does not automatically migrate existing APKs; keep each provider's credentials and data available for all artifacts already registered. Plain FTP is intentionally not supported.
 
+#### Verified storage migration
+
+Use the backend migration command to move registered APKs without changing their bytes or publication history. It is a dry run unless `--apply` is supplied:
+
+```bash
+# Preview local -> S3 migration
+docker compose exec api python -m app.storage_migration_cli --target-provider s3
+
+# Copy, verify SHA-256 + size, then switch registry pointers
+docker compose exec api python -m app.storage_migration_cli --target-provider s3 --apply
+
+# Reverse direction: S3 -> local
+docker compose exec api python -m app.storage_migration_cli --target-provider local
+docker compose exec api python -m app.storage_migration_cli --target-provider local --apply
+```
+
+Optional filters: `--build-id <uuid>`, `--variant <variant>`, and `--limit <count>`. The command streams each source artifact to temporary local storage, verifies it against the registry, writes the destination object, reads the destination back and verifies SHA-256 and size again. Only then does it update that build's `storage_key` and add an audit event. It can resume after an interrupted run by verifying and reusing an already-copied destination object. Original source objects are never deleted automatically.
+
+Keep both source and target storage reachable during migration. Configure S3 credentials even when the active default provider is still `local`; the migration command selects its target explicitly. After migrating the complete registry, change `OTA_STORAGE_PROVIDER` for subsequent uploads and restart the API. Take a database backup first, and retain the original storage until the new deployment has been operationally confirmed.
+
 
 ### Staged rollout
 
