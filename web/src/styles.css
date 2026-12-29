@@ -63,3 +63,9 @@
 .rollout-stages{display:flex;justify-content:space-between;gap:6px}.rollout-stages span{font-size:9px;color:#75677a}.rollout-stages span.reached{color:#f18acb}
 .rollout-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}.rollout-actions button{border:1px solid rgba(255,140,220,.22);border-radius:8px;padding:7px 10px;background:rgba(176,58,224,.12);color:#f3d9ef;font-size:10px;cursor:pointer}.rollout-actions button:disabled{opacity:.4;cursor:not-allowed}.rollout-actions button.danger{border-color:rgba(255,110,130,.3);background:rgba(180,45,75,.12);color:#ffb5c3}
 .rollout-note{display:block;line-height:1.55;margin-top:10px}
+
+.rollout-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-top:12px}
+.rollout-metrics>div{min-width:0;padding:8px 7px;border-radius:8px;background:rgba(255,255,255,.025);display:grid;gap:4px}
+.rollout-metrics small{font-size:8px;letter-spacing:.04em;color:#89798d;white-space:nowrap}
+.rollout-metrics b{font-size:13px;color:#e8d9e9;font-variant-numeric:tabular-nums}
+@media(max-width:620px){.rollout-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
