@@ -6,7 +6,7 @@ const labels: Record<string, string> = { 'stable-akane': 'Stable · Akane', 'sta
 export default function App() {
  const [channels,setChannels]=useState<Channel[]>([]),[apiState,setApiState]=useState<'loading'|'online'|'offline'>('loading'),[active,setActive]=useState('Overview');
  const [admin,setAdmin]=useState<Admin|null>(null),[username,setUsername]=useState(''),[password,setPassword]=useState(''),[authError,setAuthError]=useState(''),[authBusy,setAuthBusy]=useState(false);
- async function loadSession(){const r=await fetch(`${API}/api/v1/auth/me`,{credentials:'include'});if(!r.ok){setAdmin(null);return;}setAdmin(await r.json());}
+ async function loadSession(){const r=await fetch(`${API}/api/v1/auth/me`,{credentials:'include'});if(!r.ok){setAdmin(null);return;}const identity=await r.json();const csrf=await fetch(`${API}/api/v1/auth/csrf`,{method:'POST',credentials:'include'});if(!csrf.ok)throw Error('Could not establish a secure session');setAdmin({...identity,...await csrf.json()});}
  async function loadChannels(){try{const r=await fetch(`${API}/api/v1/channels`);if(!r.ok)throw Error();setChannels(await r.json());setApiState('online');}catch{setApiState('offline');}}
  useEffect(()=>{void loadSession().catch(()=>setAdmin(null));void loadChannels();},[]);
  async function signIn(e:FormEvent){e.preventDefault();setAuthBusy(true);setAuthError('');try{const r=await fetch(`${API}/api/v1/auth/login`,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});const d=await r.json();if(!r.ok)throw Error(d.detail??'Sign-in failed');setAdmin(d);setPassword('');}catch(err){setAuthError(err instanceof Error?err.message:'Sign-in failed');}finally{setAuthBusy(false);}}
