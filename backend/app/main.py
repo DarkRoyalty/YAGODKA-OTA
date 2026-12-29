@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
 from app.upload_storage import storage_root
@@ -313,6 +313,12 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     private_key = os.getenv("OTA_MANIFEST_PRIVATE_KEY_B64", "").strip()
     if not private_key:
         raise HTTPException(status_code=503, detail="Manifest signing is not configured")
+    rollout = db.get(RolloutState, channel.id)
+    rollout_payload = {
+        "status": rollout.status if rollout and rollout.build_id == build.id else "not_started",
+        "stage": rollout.stage if rollout and rollout.build_id == build.id else "100",
+        "percent": rollout.percent if rollout and rollout.build_id == build.id else 100,
+    }
     payload = {
         "manifest_version": 1,
         "channel_id": channel.id,
@@ -325,6 +331,7 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
         "sha256": build.sha256,
         "signing_certificate_sha256": build.signing_certificate_sha256,
         "download_path": f"/api/v1/artifacts/{build.id}/download",
+        "rollout": rollout_payload,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     try:
@@ -491,6 +498,136 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
     db.commit()
     return {"channel_id": channel.id, "current_build": target.id,
             "previous_build": current, "publication_id": publication.id}
+
+
+
+ROLLOUT_STAGES = [("internal", 0), ("5", 5), ("25", 25), ("50", 50), ("100", 100)]
+
+
+def rollout_response(state: RolloutState | None, channel: ChannelRecord) -> dict:
+    if state is None:
+        return {"channel_id": channel.id, "build_id": channel.current_build_id,
+                "stage": "not_started", "percent": 100, "status": "not_started",
+                "started_at": None, "updated_at": None, "updated_by": None,
+                "next_stage": "internal"}
+    index = next((i for i, item in enumerate(ROLLOUT_STAGES) if item[0] == state.stage), 4)
+    next_stage = ROLLOUT_STAGES[index + 1][0] if index < 4 else None
+    return {"channel_id": state.channel_id, "build_id": state.build_id,
+            "stage": state.stage, "percent": state.percent, "status": state.status,
+            "started_at": state.started_at, "updated_at": state.updated_at,
+            "updated_by": state.updated_by, "next_stage": next_stage}
+
+
+def audit_rollout(db: Session, user: AdminUser, channel_id: str, action: str, state: RolloutState) -> None:
+    db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action=f"rollout.{action}",
+                      target_type="channel", target_id=channel_id,
+                      details=f"build_id={state.build_id}; stage={state.stage}; percent={state.percent}; status={state.status}"))
+
+
+@app.get("/api/v1/channels/{channel_id}/rollout")
+def get_channel_rollout(channel_id: str, _: AdminUser = Depends(current_admin), db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    return rollout_response(db.get(RolloutState, channel.id), channel)
+
+
+@app.post("/api/v1/channels/{channel_id}/rollout/start")
+def start_channel_rollout(channel_id: str, payload: PublishRequest,
+                          user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    if not channel.current_build_id or channel.current_build_id != payload.build_id:
+        raise HTTPException(status_code=409, detail="Publish the selected artifact before starting rollout")
+    readiness = release_readiness(channel_id, payload.build_id, user, db)
+    if not readiness["can_publish"]:
+        raise HTTPException(status_code=409, detail="Rollout blocked by release readiness checks")
+    state = db.get(RolloutState, channel.id)
+    if state and state.status in {"active", "paused"}:
+        raise HTTPException(status_code=409, detail="A rollout is already active or paused")
+    now = datetime.now(timezone.utc)
+    if state is None:
+        state = RolloutState(channel_id=channel.id, build_id=payload.build_id, stage="internal",
+                             percent=0, status="active", started_at=now, updated_at=now,
+                             updated_by=user.username)
+        db.add(state)
+    else:
+        state.build_id, state.stage, state.percent, state.status = payload.build_id, "internal", 0, "active"
+        state.started_at, state.updated_at, state.updated_by = now, now, user.username
+    audit_rollout(db, user, channel.id, "started", state)
+    db.commit()
+    return rollout_response(state, channel)
+
+
+@app.post("/api/v1/channels/{channel_id}/rollout/advance")
+def advance_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
+                            db: Session = Depends(get_db)):
+    channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
+    if channel is None or state is None:
+        raise HTTPException(status_code=404, detail="Rollout not found")
+    if state.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active rollout can advance")
+    if channel.current_build_id != state.build_id:
+        raise HTTPException(status_code=409, detail="Published artifact changed; reconcile rollout first")
+    index = next((i for i, item in enumerate(ROLLOUT_STAGES) if item[0] == state.stage), -1)
+    if index < 0 or index >= 4:
+        raise HTTPException(status_code=409, detail="Rollout has reached 100%")
+    state.stage, state.percent = ROLLOUT_STAGES[index + 1]
+    if state.percent == 100:
+        state.status = "completed"
+    state.updated_at, state.updated_by = datetime.now(timezone.utc), user.username
+    audit_rollout(db, user, channel.id, "advanced", state)
+    db.commit()
+    return rollout_response(state, channel)
+
+
+@app.post("/api/v1/channels/{channel_id}/rollout/pause")
+def pause_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
+                          db: Session = Depends(get_db)):
+    channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
+    if channel is None or state is None:
+        raise HTTPException(status_code=404, detail="Rollout not found")
+    if state.status != "active":
+        raise HTTPException(status_code=409, detail="Only an active rollout can be paused")
+    state.status = "paused"
+    state.updated_at, state.updated_by = datetime.now(timezone.utc), user.username
+    audit_rollout(db, user, channel.id, "paused", state)
+    db.commit()
+    return rollout_response(state, channel)
+
+
+@app.post("/api/v1/channels/{channel_id}/rollout/resume")
+def resume_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
+    if channel is None or state is None:
+        raise HTTPException(status_code=404, detail="Rollout not found")
+    if state.status != "paused":
+        raise HTTPException(status_code=409, detail="Only a paused rollout can be resumed")
+    if channel.current_build_id != state.build_id:
+        raise HTTPException(status_code=409, detail="Published artifact changed; cannot resume rollout")
+    state.status = "active"
+    state.updated_at, state.updated_by = datetime.now(timezone.utc), user.username
+    audit_rollout(db, user, channel.id, "resumed", state)
+    db.commit()
+    return rollout_response(state, channel)
+
+
+@app.post("/api/v1/channels/{channel_id}/rollout/rollback")
+def rollback_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
+                             db: Session = Depends(get_db)):
+    channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
+    if channel is None or state is None:
+        raise HTTPException(status_code=404, detail="Rollout not found")
+    if state.status not in {"active", "paused", "completed"}:
+        raise HTTPException(status_code=409, detail="This rollout cannot be rolled back")
+    rollback_channel(channel_id, user, db)
+    state.status = "rolled_back"
+    state.updated_at, state.updated_by = datetime.now(timezone.utc), user.username
+    audit_rollout(db, user, channel.id, "rolled_back", state)
+    db.commit()
+    return rollout_response(state, channel)
 
 
 @app.get("/api/v1/builds", response_model=list[BuildSummary])
