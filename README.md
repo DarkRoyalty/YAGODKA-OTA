@@ -32,7 +32,7 @@ Publication is a separate audited action. Rollback moves a channel pointer to an
 4. Start the stack with `docker compose up --build`.
 5. The API listens on `http://127.0.0.1:8000` by default. Keep it behind HTTPS and an authenticated reverse proxy before exposing it beyond localhost.
 
-The APK volume is private and is not served as a public static directory. Database schema migrations run before the API starts.
+The APK volume is private and is not served as a public static directory. Database schema migrations run before the API starts. GitHub source settings are passed to the API container from the root `.env` file.
 
 ## Security notes
 
@@ -103,3 +103,18 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 ```
 
 Store the output only in the deployment secret manager or protected environment configuration. Do not commit it, paste it into issue trackers, or reuse the Ed25519 manifest signing key. Keep a protected backup: losing this key makes existing encrypted MFA secrets unreadable. The API fails closed for MFA verification if the key is missing or invalid.
+
+
+
+### GitHub Releases source
+
+The dashboard's GitHub workspace reads release metadata and asset information from the repository configured by `GITHUB_REPOSITORY`. The default example points to `DarkRoyalty/Ogonek22222222`. Set `GITHUB_TOKEN` in the deployment environment for private repositories or to use authenticated API limits. The token is never returned by the API or shown in the browser. The integration is read-only at this stage: it discovers releases and links to assets but does not silently download, register or publish APKs. Every imported APK must continue through the existing package ID, signer certificate, size and SHA-256 verification pipeline.
+
+The authenticated endpoints are:
+
+- `GET /api/v1/integrations/github` — source configuration status without exposing credentials.
+- `GET /api/v1/integrations/github/releases?limit=20` — release metadata and attached assets.
+
+### Artifact storage
+
+The initial provider is private local filesystem storage configured with `APK_STORAGE_DIR` (or the Docker volume mounted at `/var/lib/yagodka-ota/apks`). The dashboard reports writability, available and total disk capacity, artifact count and stored bytes without disclosing the server's absolute path. Storage status is available from the authenticated endpoint `GET /api/v1/storage/status`. Production remote storage should use an S3-compatible provider such as MinIO or SFTP over SSH; plain FTP is intentionally not supported.
