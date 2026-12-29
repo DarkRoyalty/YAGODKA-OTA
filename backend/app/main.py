@@ -382,6 +382,75 @@ def publish_build(channel_id: str, payload: PublishRequest,
             "previous_build": previous, "publication_id": publication.id}
 
 
+
+
+@app.get("/api/v1/channels/{channel_id}/release-readiness")
+def release_readiness(
+    channel_id: str,
+    build_id: str = Query(..., min_length=1, max_length=36),
+    _: AdminUser = Depends(current_admin),
+    db: Session = Depends(get_db),
+):
+    channel = db.get(ChannelRecord, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Release channel not found")
+    build = db.get(Build, build_id)
+    if build is None:
+        raise HTTPException(status_code=404, detail="Build artifact not found")
+
+    checks = {
+        "variant_matches": build.variant == channel.variant,
+        "package_configured": False,
+        "package_matches": False,
+        "signer_configured": False,
+        "signer_matches": False,
+        "artifact_present": False,
+        "artifact_size_matches": False,
+    }
+    package_setting = "OTA_PACKAGE_ID_AKANE" if channel.variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
+    certificate_setting = "OTA_CERT_SHA256_AKANE" if channel.variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
+    expected_package = os.getenv(package_setting, "").strip()
+    expected_certificate = os.getenv(certificate_setting, "").strip().replace(":", "").upper()
+    checks["package_configured"] = bool(expected_package)
+    checks["package_matches"] = bool(expected_package) and build.package_id == expected_package
+    checks["signer_configured"] = bool(expected_certificate)
+    actual_certificate = (build.signing_certificate_sha256 or "").replace(":", "").upper()
+    checks["signer_matches"] = bool(expected_certificate) and actual_certificate == expected_certificate
+
+    artifact_path = (storage_root() / build.storage_key).resolve()
+    root = storage_root().resolve()
+    try:
+        artifact_path.relative_to(root)
+        checks["artifact_present"] = artifact_path.is_file()
+        checks["artifact_size_matches"] = checks["artifact_present"] and artifact_path.stat().st_size == build.size_bytes
+    except (ValueError, OSError):
+        pass
+
+    current = db.get(Build, channel.current_build_id) if channel.current_build_id else None
+    relation = "first-release"
+    if current is not None:
+        relation = "upgrade" if build.version_code > current.version_code else "same-version" if build.version_code == current.version_code else "downgrade"
+    blocking = [name for name, passed in checks.items() if not passed]
+    warnings = []
+    if relation == "downgrade":
+        warnings.append("Selected build has a lower versionCode than the currently published build.")
+    elif relation == "same-version" and current and current.id != build.id:
+        warnings.append("Selected build has the same versionCode as the currently published artifact.")
+    return {
+        "channel_id": channel.id,
+        "build_id": build.id,
+        "version_name": build.version_name,
+        "version_code": build.version_code,
+        "current_build_id": current.id if current else None,
+        "current_version_code": current.version_code if current else None,
+        "version_relation": relation,
+        "checks": checks,
+        "blocking_checks": blocking,
+        "warnings": warnings,
+        "can_publish": not blocking,
+    }
+
+
 @app.post("/api/v1/channels/{channel_id}/rollback")
 def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
                      db: Session = Depends(get_db)):
