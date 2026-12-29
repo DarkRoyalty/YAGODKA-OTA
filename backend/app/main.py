@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import get_db, initialize_database
-from app.models import AdminUser, AuditEvent, Build, ChannelRecord
+from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord
 from app.upload_storage import commit_upload, create_upload_temp, delete_file
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
@@ -178,9 +178,9 @@ def update_admin_account(admin_id: str, payload: AdminAccountUpdate,
         target.disabled = next_disabled
         if next_disabled:
             now = datetime.now(timezone.utc)
-            db.query(__import__("app.models", fromlist=["AdminSession"]).AdminSession).filter(
-                __import__("app.models", fromlist=["AdminSession"]).AdminSession.admin_user_id == target.id,
-                __import__("app.models", fromlist=["AdminSession"]).AdminSession.revoked_at.is_(None),
+            db.query(AdminSession).filter(
+                AdminSession.admin_user_id == target.id,
+                AdminSession.revoked_at.is_(None),
             ).update({"revoked_at": now}, synchronize_session=False)
     if changes:
         db.add(AuditEvent(
