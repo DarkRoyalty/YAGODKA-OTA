@@ -86,6 +86,10 @@ def test_owner_can_change_role_and_audit_it():
 
 def test_last_owner_cannot_be_demoted():
     username = "auth-last-owner"
+    with SessionLocal() as db:
+        db.query(AdminSession).delete()
+        db.query(AdminUser).delete()
+        db.commit()
     _create_admin(username, "owner")
     with TestClient(app) as client:
         login = client.post("/api/v1/auth/login", json={"username": username, "password": "correct horse battery staple"})
