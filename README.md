@@ -9,7 +9,7 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 - Four seeded release channels: stable/beta × akane/vk-stock.
 - APK registry endpoints with filtering and pagination.
 - Authenticated, filterable and paginated audit history API and dashboard activity views.
-- Private local artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
+- Private local or S3-compatible artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
 - APK archive/manifest inspection, version metadata extraction, SHA-256 calculation, Android `apksigner verify` cryptographic verification and trusted per-variant package/certificate allowlists.
 - CI checks backend migrations/tests, frontend production build and the API Docker image.\n- Ed25519-signed per-channel update manifests and immutable APK download endpoints.
 
@@ -118,7 +118,11 @@ The authenticated endpoints are:
 
 ### Artifact storage
 
-The initial provider is private local filesystem storage configured with `APK_STORAGE_DIR` (or the Docker volume mounted at `/var/lib/yagodka-ota/apks`). The dashboard reports writability, available and total disk capacity, artifact count and stored bytes without disclosing the server's absolute path. Storage status is available from the authenticated endpoint `GET /api/v1/storage/status`. Production remote storage should use an S3-compatible provider such as MinIO or SFTP over SSH; plain FTP is intentionally not supported.
+The default provider is private local filesystem storage configured with `APK_STORAGE_DIR` (or the Docker volume mounted at `/var/lib/yagodka-ota/apks`). An optional S3-compatible provider supports AWS S3 and MinIO. Select it with `OTA_STORAGE_PROVIDER=s3`; configure `OTA_S3_BUCKET`, `OTA_S3_REGION`, optional `OTA_S3_ENDPOINT_URL` (MinIO endpoint), `OTA_S3_ACCESS_KEY_ID`, `OTA_S3_SECRET_ACCESS_KEY`, `OTA_S3_PREFIX` and `OTA_S3_FORCE_PATH_STYLE=true` for MinIO deployments that require path-style addressing. Leave the provider as `local` for the default filesystem mode. The API container needs outbound HTTPS access to the object-storage endpoint.
+
+S3 objects are uploaded under immutable UUID-based keys and remain private: the dashboard and Android updater download through the OTA API, never through public bucket URLs or browser-visible credentials. The API uses the S3 SDK's server-side object operations; no presigned URL or public ACL is issued. Configure bucket-level public access blocking and least-privilege credentials that permit only the required bucket operations (head bucket, get, put and delete for the configured prefix, plus multipart-upload operations such as create, complete, abort and list-parts when required by the SDK). Storage status is available from authenticated `GET /api/v1/storage/status`; it checks bucket connectivity without scanning every object or exposing the bucket name, endpoint, credentials or filesystem path. S3 capacity and artifact totals are intentionally reported as unavailable rather than running expensive bucket-wide scans.
+
+Every registry key includes its provider identity (`local:` or `s3:`), and unprefixed historical keys are interpreted as local. Changing the configured default provider therefore does not redirect existing artifacts. Switching providers does not automatically migrate existing APKs; keep each provider's credentials and data available for all artifacts already registered. Plain FTP is intentionally not supported.
 
 
 ### Staged rollout
