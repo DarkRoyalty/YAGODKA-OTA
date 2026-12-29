@@ -114,6 +114,7 @@ The authenticated endpoints are:
 
 - `GET /api/v1/integrations/github` — source configuration status without exposing credentials.
 - `GET /api/v1/integrations/github/releases?limit=20` — release metadata and attached assets.
+- `POST /api/v1/integrations/github/import` — imports one APK asset by GitHub asset ID and selected variant. The server downloads it with a strict size bound, then performs the same package ID, signer certificate, APK integrity and duplicate SHA-256 checks as a browser upload. Import is audited and never publishes automatically.
 
 ### Artifact storage
 
