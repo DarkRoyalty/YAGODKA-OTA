@@ -44,15 +44,19 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
 
     temp_fd, temp_path = create_upload_temp()
     target_key = None
+    source = None
+    temp_fd_open = True
     try:
         provider, source, _ = open_artifact(build.storage_key)
         if provider != source_provider:
             raise RuntimeError("Source provider changed while preparing migration")
         with os.fdopen(temp_fd, "wb") as temp_file:
+            temp_fd_open = False
             source_hash, source_size = _digest_stream(source, temp_file)
             temp_file.flush()
             os.fsync(temp_file.fileno())
         source.close()
+        source = None
 
         if source_size != build.size_bytes or source_hash.lower() != build.sha256.lower():
             raise RuntimeError("Source artifact does not match the registry SHA-256 or size")
@@ -98,6 +102,16 @@ def migrate_build(db, build: Build, target_provider: str, apply: bool) -> str:
             raise
         return f"migrated:{old_key}->{build.storage_key}"
     finally:
+        if source is not None:
+            try:
+                source.close()
+            except Exception:
+                pass
+        if temp_fd_open:
+            try:
+                os.close(temp_fd)
+            except OSError:
+                pass
         try:
             temp_path.unlink(missing_ok=True)
         except OSError:
