@@ -115,7 +115,7 @@ def login_admin(db: Session, request: Request, response: Response, username: str
         SESSION_COOKIE, raw_session, httponly=True, secure=COOKIE_SECURE,
         samesite="lax", max_age=SESSION_TTL_HOURS * 3600, path="/",
     )
-    return {"id": user.id, "username": user.username, "role": user.role, "csrf_token": raw_csrf}
+    return {"id": user.id, "username": user.username, "role": user.role, "csrf_token": raw_csrf, "mfa_enabled": bool(user.totp_secret_encrypted)}
 
 
 def require_origin(request: Request) -> None:
