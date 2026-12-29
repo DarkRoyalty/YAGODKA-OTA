@@ -379,7 +379,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
         finally:
             source.close()
 
-    safe_filename = build.file_name.replace("\\r", "").replace("\\n", "").replace('"', "")
+    safe_filename = build.file_name.replace("\r", "").replace("\n", "").replace('"', "")
     return StreamingResponse(
         stream_s3_object(), media_type="application/vnd.android.package-archive",
         headers={**headers, "Content-Disposition": f'attachment; filename="{safe_filename}"'},
