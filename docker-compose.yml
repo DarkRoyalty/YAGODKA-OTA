@@ -13,7 +13,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
   api:
     build:
       context: ./backend
@@ -23,7 +22,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       APK_STORAGE_DIR: /var/lib/yagodka-ota/apks
       APK_MAX_UPLOAD_BYTES: ${APK_MAX_UPLOAD_BYTES:-262144000}
-      OTA_UPLOAD_TOKEN: ${OTA_UPLOAD_TOKEN:-}
+      OTA_SESSION_TTL_HOURS: ${OTA_SESSION_TTL_HOURS:-12}
+      OTA_ALLOWED_ORIGINS: ${OTA_ALLOWED_ORIGINS:-https://ota.example.com}
       APK_APKSIGNER_PATH: ${APK_APKSIGNER_PATH:-apksigner}
       OTA_PACKAGE_ID_AKANE: ${OTA_PACKAGE_ID_AKANE:-}
       OTA_PACKAGE_ID_VK_STOCK: ${OTA_PACKAGE_ID_VK_STOCK:-}
@@ -36,7 +36,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
 volumes:
   postgres_data:
   apk_storage:
