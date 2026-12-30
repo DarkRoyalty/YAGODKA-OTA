@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends apksigner \
+RUN apt-get update && apt-get install -y --no-install-recommends apksigner postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
     && apksigner version
 COPY requirements.txt ./requirements.txt
