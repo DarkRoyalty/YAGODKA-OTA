@@ -21,7 +21,7 @@ public partial class MainWindow : Window
         BuildsGrid.ItemsSource = _builds;
         ChannelsGrid.ItemsSource = _channels;
         HistoryGrid.ItemsSource = _audit;
-        ApiAddressBox.Text = Properties.Settings.Default.ApiAddress;
+        ApiAddressBox.Text = DesktopSettings.LoadApiAddress();
     }
 
     private void SetStatus(string message) => GlobalStatus.Text = message;
@@ -37,8 +37,7 @@ public partial class MainWindow : Window
         _api?.Dispose();
         _api = new OtaApiClient(ApiAddressBox.Text);
         var identity = await _api.LoginAsync(UsernameBox.Text, PasswordInput.Password, TotpBox.Text);
-        Properties.Settings.Default.ApiAddress = ApiAddressBox.Text.Trim();
-        Properties.Settings.Default.Save();
+        DesktopSettings.SaveApiAddress(ApiAddressBox.Text.Trim());
         LoginView.Visibility = Visibility.Collapsed;
         WorkspaceView.Visibility = Visibility.Visible;
         LogoutButton.Visibility = Visibility.Visible;
@@ -68,8 +67,18 @@ public partial class MainWindow : Window
         BackupValue.Text = backups.Contains("OVERDUE", StringComparison.OrdinalIgnoreCase) ? "OVERDUE" : "Healthy";
         StorageSummary.Text = storage;
         BackupSummary.Text = backups;
-        PublishBuildCombo.ItemsSource = _builds.Where(b => _channels.FirstOrDefault(c => c.Id == (ChannelsGrid.SelectedItem as ChannelDto)?.Id)?.Variant == b.Variant || ChannelsGrid.SelectedItem is null).Select(b => new { b.Id, Display = $"{b.VersionName} ({b.VersionCode}) · {b.Variant} · {b.Id[..8]}" }).ToList();
+        UpdateBuildChoices();
         SetStatus($"Updated {DateTime.Now:T}");
+    }
+
+    private void UpdateBuildChoices()
+    {
+        var channel = ChannelsGrid.SelectedItem as ChannelDto;
+        var previous = PublishBuildCombo.SelectedValue as string;
+        var options = _builds.Where(b => channel is null || b.Variant == channel.Variant)
+            .Select(b => new BuildOption(b.Id, $"{b.VersionName} ({b.VersionCode}) · {b.Variant} · {b.Id[..Math.Min(8, b.Id.Length)]}")).ToList();
+        PublishBuildCombo.ItemsSource = options;
+        if (previous is not null && options.Any(o => o.Id == previous)) PublishBuildCombo.SelectedValue = previous;
     }
 
     private void ShowPage(string page)
@@ -89,6 +98,7 @@ public partial class MainWindow : Window
     private void History_Click(object sender, RoutedEventArgs e) => ShowPage("History & Audit");
     private void Storage_Click(object sender, RoutedEventArgs e) => ShowPage("Storage & Backups");
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshDataAsync);
+    private void ChannelsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBuildChoices();
 
     private async void Logout_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
@@ -106,7 +116,7 @@ public partial class MainWindow : Window
         if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot import APKs.");
         var dialog = new OpenFileDialog { Filter = "Android package (*.apk)|*.apk", Title = "Select APK to import" };
         if (dialog.ShowDialog(this) != true) return;
-        var variantDialog = new VariantPickerWindow();
+        var variantDialog = new VariantPickerWindow { Owner = this };
         if (variantDialog.ShowDialog() != true) return;
         await _api!.UploadApkAsync(variantDialog.SelectedVariant, dialog.FileName);
         await RefreshDataAsync();
@@ -119,9 +129,15 @@ public partial class MainWindow : Window
         if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot publish.");
         if (ChannelsGrid.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a release channel first.");
         if (PublishBuildCombo.SelectedValue is not string buildId) throw new InvalidOperationException("Select a compatible APK artifact.");
-        var allow = MessageBox.Show(this, $"Publish artifact {buildId} to {channel.Id}? The server will re-check release readiness.", "Confirm publication", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        var readiness = await _api!.GetReleaseReadinessAsync(channel.Id, buildId);
+        if (!readiness.GetProperty("can_publish").GetBoolean())
+            throw new InvalidOperationException("Release readiness blocks publication: " + string.Join(", ", readiness.GetProperty("blocking_checks").EnumerateArray().Select(x => x.ToString())));
+        var relation = readiness.GetProperty("version_relation").GetString();
+        var allowNonIncreasing = relation is "downgrade" or "same-version";
+        var warning = allowNonIncreasing ? $"This artifact is a {relation}. Continue anyway?" : "The server will re-check release readiness before publishing.";
+        var allow = MessageBox.Show(this, $"Publish artifact {buildId} to {channel.Id}? {warning}", "Confirm publication", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         if (!allow) return;
-        await _api!.PublishAsync(channel.Id, buildId, false);
+        await _api!.PublishAsync(channel.Id, buildId, allowNonIncreasing);
         await RefreshDataAsync();
         MessageBox.Show(this, "Publication completed.", "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Information);
     });
@@ -135,6 +151,8 @@ public partial class MainWindow : Window
         await RefreshDataAsync();
     });
 }
+
+public sealed record BuildOption(string Id, string Display);
 
 public sealed class VariantPickerWindow : Window
 {
