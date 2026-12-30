@@ -166,3 +166,76 @@ def verify_backup(path: Path) -> dict:
         if len(manifest["artifacts"]) != manifest["build_count"]:
             raise RuntimeError("Artifact count does not match manifest")
         return {"valid": True, "created_at": manifest["created_at"], "build_count": manifest["build_count"], "verified_files": len(checks)}
+
+
+def _backup_s3_client():
+    import boto3
+    from botocore.config import Config
+    bucket = os.getenv("OTA_BACKUP_S3_BUCKET", "").strip()
+    if not bucket:
+        raise RuntimeError("OTA_BACKUP_S3_BUCKET is not configured")
+    client = boto3.client(
+        "s3",
+        endpoint_url=os.getenv("OTA_BACKUP_S3_ENDPOINT_URL", "").strip() or None,
+        region_name=os.getenv("OTA_BACKUP_S3_REGION", "us-east-1").strip(),
+        aws_access_key_id=os.getenv("OTA_BACKUP_S3_ACCESS_KEY_ID", "").strip() or None,
+        aws_secret_access_key=os.getenv("OTA_BACKUP_S3_SECRET_ACCESS_KEY", "").strip() or None,
+        config=Config(retries={"max_attempts": 5, "mode": "standard"}),
+    )
+    return client, bucket
+
+
+def replicate_backup(path: Path) -> dict:
+    """Copy a locally verified archive to a separate private S3 backup vault."""
+    path = path.resolve()
+    local_report = verify_backup(path)
+    client, bucket = _backup_s3_client()
+    prefix = os.getenv("OTA_BACKUP_S3_PREFIX", "yagodka-ota/disaster-recovery").strip().strip("/")
+    key = f"{prefix}/{path.name}" if prefix else path.name
+    digest, size = _sha_file(path)
+    try:
+        client.head_object(Bucket=bucket, Key=key)
+    except Exception as exc:
+        response = getattr(exc, "response", {})
+        code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
+        if code not in {"404", "NoSuchKey", "NotFound"}:
+            raise
+    else:
+        existing = client.head_object(Bucket=bucket, Key=key)
+        if int(existing.get("ContentLength", -1)) != size or existing.get("Metadata", {}).get("sha256") != digest:
+            raise RuntimeError("Remote backup key exists with different content")
+        return {"replicated": True, "key": key, "size_bytes": size, "sha256": digest, "already_present": True}
+    client.upload_file(
+        str(path), bucket, key,
+        ExtraArgs={"ContentType": "application/x-tar", "Metadata": {"sha256": digest, "verified": "true"}},
+    )
+    remote = client.head_object(Bucket=bucket, Key=key)
+    if int(remote.get("ContentLength", -1)) != size or remote.get("Metadata", {}).get("sha256") != digest:
+        raise RuntimeError("Remote backup verification failed")
+    return {"replicated": True, "key": key, "size_bytes": size, "sha256": digest, "already_present": False, "local_verified_files": local_report["verified_files"]}
+
+
+def backup_status() -> dict:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    archives = sorted(BACKUP_DIR.glob("yagodka-ota-*.tar"), key=lambda item: item.stat().st_mtime, reverse=True)
+    latest = None
+    if archives:
+        item = archives[0]
+        latest = {"file_name": item.name, "size_bytes": item.stat().st_size, "modified_at": datetime.fromtimestamp(item.stat().st_mtime, timezone.utc).isoformat()}
+    remote = {"configured": bool(os.getenv("OTA_BACKUP_S3_BUCKET", "").strip()), "connected": False, "latest_present": None}
+    if remote["configured"]:
+        try:
+            client, bucket = _backup_s3_client()
+            client.head_bucket(Bucket=bucket)
+            remote["connected"] = True
+            if latest:
+                prefix = os.getenv("OTA_BACKUP_S3_PREFIX", "yagodka-ota/disaster-recovery").strip().strip("/")
+                key = f"{prefix}/{latest['file_name']}" if prefix else latest["file_name"]
+                try:
+                    head = client.head_object(Bucket=bucket, Key=key)
+                    remote["latest_present"] = int(head.get("ContentLength", -1)) == latest["size_bytes"]
+                except Exception:
+                    remote["latest_present"] = False
+        except Exception:
+            remote["connected"] = False
+    return {"local": {"configured": True, "archive_count": len(archives), "latest": latest}, "remote": remote}
