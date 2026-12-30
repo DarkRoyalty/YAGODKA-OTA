@@ -181,3 +181,30 @@ Generate the Ed25519 keypair using `backend/app/manifest_keys.py` in the YAGODKA
 The updater verifies the Ed25519 signature over the exact signed payload bytes, checks channel, package ID, variant and increasing versionCode, applies a stable SHA-256 device cohort using the signed rollout salt, downloads only from the configured HTTPS host, verifies APK size, SHA-256 and signing-certificate fingerprint, and then opens Android's system package installer. It never performs a silent install. Internal/test rollout is available only to debug builds; release builds enter the percentage cohort stages.
 
 A random installation UUID is stored locally and sent only with rollout telemetry. The OTA backend HMAC-hashes it before persistence. A successful installation is reported on the next app launch after the installed versionCode reaches the pending target. Set the OTA telemetry HMAC key on the backend to enable reporting.
+
+
+## Database and APK backups
+
+A dedicated Compose service creates a complete backup archive containing a PostgreSQL custom-format dump, a registry snapshot and every registered APK. APK bytes are streamed and checked against the registry SHA-256 and size before the archive is finalized. The resulting archive is verified again immediately after creation. Backup files are written with owner-only permissions to the persistent `ota_backups` Docker volume; the service never deletes source artifacts.
+
+The scheduler runs once immediately after startup and then every `OTA_BACKUP_INTERVAL_SECONDS` (default 86400 seconds). Retention defaults to 30 days and is applied only after a new archive has been created and verified. Keep an additional off-host copy of the backup volume: a Docker volume on the same host is not protection against host or disk loss. For production, place the backup volume on encrypted storage or replicate it to a separately protected, encrypted off-site destination. Database backups contain administrator hashes and encrypted MFA secrets, so restrict access accordingly. Preserve `OTA_TOTP_ENCRYPTION_KEY` separately; losing it prevents decrypting backed-up MFA secrets.
+
+Manual operations:
+
+```bash
+# Create a backup immediately
+docker compose exec backup python -m app.backup_cli --create
+
+# List archives
+docker compose exec backup python -m app.backup_cli --list
+
+# Verify an archive and all contained SHA-256 hashes
+docker compose exec backup python -m app.backup_cli --verify /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
+
+# Preview restore (does not change the database)
+docker compose exec backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
+```
+
+The restore command intentionally stops at a verified dry-run. A destructive database restore must be performed as a controlled maintenance operation: stop API and backup writers, preserve a pre-restore database snapshot, verify the selected archive, restore PostgreSQL with the matching `pg_restore` version, and restore the corresponding APK storage snapshot before bringing the API back. For local APK storage, preserve the complete `apk_storage` volume together with the database archive. For S3, take a versioned or independently replicated snapshot of the configured artifact prefix. Do not restore only the database while its referenced APK objects are missing. After restoration, run the backup verifier and the release-readiness checks before reopening publishing and rollout controls.
+
+The archive contains the PostgreSQL dump and APKs, but not deployment secrets, TLS keys, Ed25519 manifest private keys or the TOTP encryption key. Back up those secrets separately in a secret manager. The backup service uses the same database and artifact-storage credentials as the API and has read-only access to the local APK volume.
