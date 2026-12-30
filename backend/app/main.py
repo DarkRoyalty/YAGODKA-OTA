@@ -907,7 +907,7 @@ class BackupVerifyRequest(BaseModel):
 
 
 @app.post("/api/v1/backups/verify")
-def verify_backup_archive(payload: BackupVerifyRequest, _: AdminUser = Depends(require_csrf)):
+def verify_backup_archive(payload: BackupVerifyRequest, _: AdminUser = Depends(require_admin)):
     filename = payload.filename
     if Path(filename).name != filename or not filename.startswith("yagodka-ota-") or not filename.endswith(".tar"):
         raise HTTPException(status_code=422, detail="Invalid backup archive name")
