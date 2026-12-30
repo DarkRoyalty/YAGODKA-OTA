@@ -136,6 +136,17 @@ public sealed class OtaApiClient : IDisposable
 
 
 
+
+    public async Task<List<BackupArchiveDto>> GetBackupArchivesAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/backups/archives"), ct);
+        var root = await ReadAsync<JsonElement>(response, ct);
+        return root.GetProperty("items").Deserialize<List<BackupArchiveDto>>(_json) ?? [];
+    }
+
+    public async Task<JsonElement> VerifyBackupAsync(string filename, CancellationToken ct = default) =>
+        await PostJsonAsync("api/v1/backups/verify", new { filename }, ct);
+
     public async Task<JsonElement> EnrollMfaAsync(CancellationToken ct = default) =>
         await PostJsonAsync("api/v1/auth/mfa/enroll", new { }, ct);
 
