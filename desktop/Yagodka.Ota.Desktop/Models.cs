@@ -35,3 +35,5 @@ public sealed class AuditDto
 }
 public sealed record AuditPage(List<AuditDto> Items, int Total);
 public sealed record DashboardSnapshot(List<ChannelDto> Channels, List<BuildDto> Builds, List<AuditDto> Audit, string StorageSummary, string BackupSummary);
+
+public sealed record GitHubAssetDto(long AssetId, string ReleaseName, string Tag, string Name, long SizeBytes, string PublishedAt);
