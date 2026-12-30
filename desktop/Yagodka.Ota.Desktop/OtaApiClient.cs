@@ -142,9 +142,15 @@ public sealed class OtaApiClient : IDisposable
             await ReadAsync<JsonElement>(response, ct);
         if (expectedSize < 1 || expectedSha256.Length != 64)
             throw new InvalidDataException("Registry artifact integrity metadata is invalid.");
-        var partialPath = destinationPath + ".partial";
+        var fullDestinationPath = Path.GetFullPath(destinationPath);
+        var destinationDirectory = Path.GetDirectoryName(fullDestinationPath);
+        if (string.IsNullOrWhiteSpace(destinationDirectory) || !Directory.Exists(destinationDirectory))
+            throw new DirectoryNotFoundException("The selected download folder does not exist.");
+        var partialPath = fullDestinationPath + ".partial";
         try
         {
+            if (File.Exists(partialPath))
+                File.Delete(partialPath);
             await using var source = await response.Content.ReadAsStreamAsync(ct);
             using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
@@ -164,7 +170,7 @@ public sealed class OtaApiClient : IDisposable
             var actualSha256 = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
             if (total != expectedSize || !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Downloaded APK failed its registry size or SHA-256 verification.");
-            File.Move(partialPath, destinationPath, overwrite: true);
+            File.Move(partialPath, fullDestinationPath, overwrite: true);
         }
         catch
         {
