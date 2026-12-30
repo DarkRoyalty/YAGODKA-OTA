@@ -186,6 +186,7 @@ public sealed class OtaApiClient : IDisposable
     }
 
     public string GitHubRepository { get; private set; } = "—";
+    public void SetMfaEnabled(bool enabled) { if (Identity is not null) Identity = Identity with { MfaEnabled = enabled }; }
 
     public async Task ImportGitHubAssetAsync(long assetId, string variant, string? channelId, CancellationToken ct = default)
     {
