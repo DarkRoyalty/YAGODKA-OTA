@@ -165,7 +165,7 @@ def _validated_manifest(archive: tarfile.TarFile) -> tuple[dict, dict[str, tarfi
     by_name = {}
     for member in members:
         name = member.name
-        if name in by_name or member.issym() or member.islnk() or not member.isfile() or name.startswith("/") or "\\\\" in name or ".." in Path(name).parts:
+        if name in by_name or member.issym() or member.islnk() or not member.isfile() or name.startswith("/") or "\\" in name or ".." in Path(name).parts:
             raise RuntimeError("Unsafe, non-regular or duplicate archive entry")
         by_name[name] = member
     manifest_member = by_name.get("manifest.json")
@@ -387,7 +387,7 @@ def restore_backup(path: Path) -> dict:
     path = path.resolve()
     report = verify_backup(path)
     with tarfile.open(path, "r:") as archive:
-        manifest = json.load(archive.extractfile("manifest.json"))
+        manifest, members = _validated_manifest(archive)
         if manifest["database"]["engine"] != "postgresql":
             raise RuntimeError("Automated restore currently supports PostgreSQL backups only")
         from app.upload_storage import _decode_storage_key, _s3_client, storage_root
