@@ -57,7 +57,20 @@ try {
     if ($now -lt $certificate.NotBefore.ToUniversalTime() -or $now -gt $certificate.NotAfter.ToUniversalTime()) {
         throw "The Authenticode publisher certificate is outside its validity period."
     }
-    $pfxBytes = [Convert]::FromBase64String($pfxBase64)
+    $keyUsage = $certificate.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509KeyUsageExtension] } | Select-Object -First 1
+    if ($null -ne $keyUsage -and -not ($keyUsage.KeyUsages -band [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature)) {
+        throw "The Authenticode publisher certificate does not permit digital signatures."
+    }
+    $enhancedKeyUsage = $certificate.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } | Select-Object -First 1
+    if ($null -ne $enhancedKeyUsage) {
+        $hasCodeSigningEku = $false
+        foreach ($oid in $enhancedKeyUsage.EnhancedKeyUsages) {
+            if ($oid.Value -eq "1.3.6.1.5.5.7.3.3") { $hasCodeSigningEku = $true; break }
+        }
+        if (-not $hasCodeSigningEku) {
+            throw "The Authenticode publisher certificate is not valid for code signing."
+        }
+    }
     [IO.File]::WriteAllBytes($tempPfx, $pfxBytes)
     foreach ($item in $Path) {
         $fullPath = [IO.Path]::GetFullPath($item)
