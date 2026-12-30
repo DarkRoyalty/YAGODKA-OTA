@@ -134,6 +134,8 @@ public sealed class OtaApiClient : IDisposable
         using var response = await _http.GetAsync(Url($"api/v1/artifacts/{Uri.EscapeDataString(buildId)}/download"), HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
             await ReadAsync<JsonElement>(response, ct);
+        if (expectedSize < 1 || expectedSha256.Length != 64)
+            throw new InvalidDataException("Registry artifact integrity metadata is invalid.");
         var partialPath = destinationPath + ".partial";
         try
         {
@@ -147,6 +149,7 @@ public sealed class OtaApiClient : IDisposable
                 while ((read = await source.ReadAsync(buffer, ct)) > 0)
                 {
                     total += read;
+                    if (total > expectedSize) throw new InvalidDataException("Downloaded APK exceeds the registered artifact size.");
                     digest.AppendData(buffer, 0, read);
                     await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                 }
