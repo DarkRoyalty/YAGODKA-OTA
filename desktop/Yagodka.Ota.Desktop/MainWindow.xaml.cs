@@ -264,8 +264,12 @@ public partial class MainWindow : Window
         {
             var address = SettingsApiAddressBox.Text.Trim();
             if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
-                throw new InvalidOperationException("Use an HTTPS API address. HTTP is allowed only for localhost development.");
+                (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+                string.IsNullOrWhiteSpace(uri.Host) ||
+                !string.IsNullOrEmpty(uri.UserInfo) ||
+                !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment))
+                throw new InvalidOperationException("Enter an HTTPS API address without embedded credentials, query parameters or fragments. HTTP is allowed only for localhost development.");
 
             var preferences = new DesktopPreferences(
                 NotificationsEnabledCheck.IsChecked == true,
@@ -599,7 +603,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (!_allowClose)
+        if (!_allowClose && _preferences.MinimizeToTray)
         {
             e.Cancel = true;
             Hide();
@@ -612,6 +616,12 @@ public partial class MainWindow : Window
         _trayIcon.Dispose();
         _api?.Dispose();
         base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        System.Windows.Application.Current.Shutdown();
     }
 
     private void ExitApplication()
