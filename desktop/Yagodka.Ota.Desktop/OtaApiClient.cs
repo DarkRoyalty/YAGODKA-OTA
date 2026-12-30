@@ -86,14 +86,22 @@ public sealed class OtaApiClient : IDisposable
         var json = await ReadAsync<JsonElement>(response, ct);
         var count = json.GetProperty("local").GetProperty("archive_count").ToString();
         var scheduler = json.TryGetProperty("scheduler", out var s) ? s : default;
+        var remote = json.TryGetProperty("remote", out var remoteData) ? remoteData : default;
+        var remoteText = "remote vault: not configured";
+        if (remote.ValueKind == JsonValueKind.Object && remote.TryGetProperty("configured", out var configured) && configured.GetBoolean())
+        {
+            var connected = remote.TryGetProperty("connected", out var connection) && connection.GetBoolean();
+            var latest = remote.TryGetProperty("latest_present", out var present) ? present.ToString() : "unknown";
+            remoteText = $"remote vault: {(connected ? "connected" : "offline")} · latest copy: {latest}";
+        }
         if (scheduler.ValueKind == JsonValueKind.Object)
         {
             var overdue = scheduler.TryGetProperty("overdue", out var o) && o.GetBoolean();
             var last = scheduler.TryGetProperty("last_success_at", out var l) ? l.ToString() : "never";
             var failures = scheduler.TryGetProperty("consecutive_failures", out var f) ? f.ToString() : "0";
-            return $"Archives: {count} · Last success: {last} · Failures: {failures} · {(overdue ? "OVERDUE" : "On schedule")}";
+            return $"Archives: {count} · Last success: {last} · Failures: {failures} · {(overdue ? "OVERDUE" : "On schedule")} · {remoteText}";
         }
-        return $"Archives: {count}";
+        return $"Archives: {count} · {remoteText}";
     }
 
     public async Task<System.Text.Json.JsonElement> GetReleaseReadinessAsync(string channelId, string buildId, CancellationToken ct = default)
