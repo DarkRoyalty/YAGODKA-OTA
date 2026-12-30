@@ -340,7 +340,18 @@ def restore_backup(path: Path) -> dict:
                         source.close()
                 else:
                     source.close()
-                    if int(head.get("ContentLength", -1)) != item["size_bytes"] or head.get("Metadata", {}).get("sha256") != item["sha256"]:
+                    if int(head.get("ContentLength", -1)) != item["size_bytes"]:
+                        raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
+                    existing = client.get_object(Bucket=bucket, Key=key)
+                    existing_digest = hashlib.sha256()
+                    existing_size = 0
+                    try:
+                        while chunk := existing["Body"].read(CHUNK):
+                            existing_digest.update(chunk)
+                            existing_size += len(chunk)
+                    finally:
+                        existing["Body"].close()
+                    if existing_size != item["size_bytes"] or existing_digest.hexdigest() != item["sha256"]:
                         raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
         safety_backup = create_backup()
         with tempfile.TemporaryDirectory(prefix="ota-db-restore-") as temp_name:
@@ -354,7 +365,7 @@ def restore_backup(path: Path) -> dict:
                 env["PGPASSWORD"] = unquote(parsed.password)
             command = [
                 os.getenv("OTA_PG_RESTORE_PATH", "pg_restore"),
-                "--clean", "--if-exists", "--no-owner", "--no-acl", "--exit-on-error",
+                "--clean", "--if-exists", "--no-owner", "--no-acl", "--exit-on-error", "--single-transaction",
                 "--host", parsed.hostname or "localhost", "--port", str(parsed.port or 5432),
                 "--username", unquote(parsed.username or ""), "--dbname", (parsed.path or "/").lstrip("/"),
                 str(dump_path),
