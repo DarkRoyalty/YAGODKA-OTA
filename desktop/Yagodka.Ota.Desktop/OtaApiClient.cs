@@ -58,6 +58,12 @@ public sealed class OtaApiClient : IDisposable
         CsrfToken = null; Identity = null;
     }
 
+    public async Task<JsonElement> GetServiceMetadataAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/meta"), ct);
+        return await ReadAsync<JsonElement>(response, ct);
+    }
+
     public async Task<List<ChannelDto>> GetChannelsAsync(CancellationToken ct = default) =>
         await _http.GetFromJsonAsync<List<ChannelDto>>(Url("api/v1/channels"), _json, ct) ?? [];
 
