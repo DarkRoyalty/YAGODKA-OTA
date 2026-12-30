@@ -19,6 +19,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Owner-only administrator role and account enable/disable management.
 - Self-service MFA enrollment and disable.
 - Audit history, storage status, backup scheduler status, backup archive listing and integrity verification.
+- Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
 
 Database restore and destructive recovery operations remain server-side CLI workflows. The desktop client does not expose a remote shell or embed server filesystem paths.
 
