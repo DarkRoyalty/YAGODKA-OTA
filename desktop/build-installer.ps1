@@ -7,16 +7,16 @@ if ($LASTEXITCODE -ne 0) {
     throw "Desktop publish failed."
 }
 
-$iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-if (-not $iscc) {
+$isccPath = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+if (-not $isccPath) {
     $candidate = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
-    if (Test-Path $candidate) { $iscc = Get-Item $candidate }
+    if (Test-Path $candidate) { $isccPath = $candidate }
 }
-if (-not $iscc) {
+if (-not $isccPath) {
     throw "Inno Setup 6 is required. Install it, then ensure ISCC.exe is on PATH or in Program Files."
 }
 
-& $iscc.Source $installerScript
+& $isccPath $installerScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
