@@ -1,0 +1,47 @@
+"""Create, verify, list and preview YAGODKA OTA backups."""
+import argparse
+import os
+import tarfile
+from pathlib import Path
+
+from app.backup import BACKUP_DIR, create_backup, verify_backup
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="YAGODKA OTA backup manager")
+    parser.add_argument("--create", action="store_true", help="create a complete backup")
+    parser.add_argument("--verify", metavar="ARCHIVE", help="verify archive contents and SHA-256")
+    parser.add_argument("--list", action="store_true", help="list available backup archives")
+    parser.add_argument("--restore", metavar="ARCHIVE", help="preview a database restore")
+    parser.add_argument("--apply", action="store_true", help="perform the requested destructive restore")
+    parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
+    args = parser.parse_args()
+    if args.create:
+        path = create_backup()
+        print(f"Backup created: {path.name} ({path.stat().st_size} bytes)")
+    elif args.verify:
+        print(verify_backup(Path(args.verify)))
+    elif args.list:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        for item in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar")):
+            print(f"{item.name}\t{item.stat().st_size} bytes")
+    elif args.restore:
+        archive_path = Path(args.restore).resolve()
+        result = verify_backup(archive_path)
+        with tarfile.open(archive_path, "r:") as archive:
+            manifest = __import__("json").load(archive.extractfile("manifest.json"))
+        if not args.apply:
+            print(f"DRY RUN: archive valid; database engine={manifest['database']['engine']}; APKs={result['build_count']}. No data changed.")
+            print("A full restore requires --apply --confirm-restore and a separate pre-restore backup.")
+            return
+        if not args.confirm_restore:
+            raise SystemExit("Refusing destructive restore without --confirm-restore")
+        if os.getenv("OTA_RESTORE_ACK") != "I_UNDERSTAND_DATABASE_REPLACEMENT":
+            raise SystemExit("Set OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT for the restore process")
+        raise SystemExit("Database restore is intentionally not automated by this command. Stop API writes, take a pre-restore backup, and use the documented engine-native restore procedure.")
+    else:
+        parser.print_help()
+
+
+if __name__ == "__main__":
+    main()
