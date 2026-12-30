@@ -28,14 +28,33 @@ public sealed class OtaApiClient : IDisposable
 
     private string Url(string path) => path.TrimStart('/');
 
+    private static string SanitizeApiError(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "The server returned an error without details.";
+
+        var safe = System.Text.RegularExpressions.Regex.Replace(
+            value,
+            @"(?i)(access[_-]?token|refresh[_-]?token|csrf[_-]?token|password|secret|authorization|cookie|totp[_-]?code)(\\s*[=:]\\s*|\\s+)[^,;\\s\\\"]+",
+            "$1=[redacted]");
+        safe = System.Text.RegularExpressions.Regex.Replace(safe, @"[\\r\\n\\t]+", " ").Trim();
+        return safe.Length <= 400 ? safe : safe[..400] + "…";
+    }
+
     private async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct = default)
     {
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
-            string detail = body;
-            try { using var doc = JsonDocument.Parse(body); detail = doc.RootElement.TryGetProperty("detail", out var d) ? d.ToString() : body; } catch { }
-            throw new HttpRequestException($"API {(int)response.StatusCode}: {detail}", null, response.StatusCode);
+            string detail = "The server rejected the request.";
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("detail", out var d))
+                    detail = d.ValueKind == JsonValueKind.String ? d.GetString() ?? detail : d.ToString();
+            }
+            catch { }
+            throw new HttpRequestException($"API {(int)response.StatusCode}: {SanitizeApiError(detail)}", null, response.StatusCode);
         }
         return JsonSerializer.Deserialize<T>(body, _json) ?? throw new InvalidDataException("The API returned an empty response.");
     }
