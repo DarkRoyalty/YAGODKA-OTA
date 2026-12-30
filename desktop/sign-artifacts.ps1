@@ -13,8 +13,9 @@ if ([string]::IsNullOrWhiteSpace($pfxBase64) -or [string]::IsNullOrWhiteSpace($p
 
 $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
 if (-not $signtool) {
-    $kitsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
-    if (Test-Path $kitsRoot) {
+    $programFilesX86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
+    $kitsRoot = if ($programFilesX86) { Join-Path $programFilesX86 "Windows Kits\10\bin" } else { $null }
+    if ($kitsRoot -and (Test-Path $kitsRoot)) {
         $candidate = Get-ChildItem $kitsRoot -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match "\\x64\\signtool\.exe$" } |
             Sort-Object FullName -Descending |
