@@ -639,17 +639,73 @@ public sealed record BuildOption(string Id, string Display);
 public sealed class VariantPickerWindow : Window
 {
     public string SelectedVariant { get; private set; } = "akane";
+
     public VariantPickerWindow()
     {
-        Title = "Select APK variant"; Width = 360; Height = 190; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = System.Windows.Media.Brushes.Black; Foreground = System.Windows.Media.Brushes.White;
-        var panel = new StackPanel { Margin = new Thickness(18) };
-        panel.Children.Add(new TextBlock { Text = "APK variant", Margin = new Thickness(0,0,0,10) });
-        var combo = new ComboBox { ItemsSource = new[] { "akane", "vk-stock" }, SelectedIndex = 0, Margin = new Thickness(0,0,0,16) };
+        Title = "Import APK · Select variant";
+        Width = 410;
+        Height = 245;
+        MinWidth = 410;
+        MinHeight = 245;
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(14, 8, 16));
+        Foreground = new System.Windows.Media.SolidColorBrush(
+            System.Windows.Media.Color.FromRgb(247, 239, 248));
+
+        var border = new Border
+        {
+            Margin = new Thickness(18),
+            Padding = new Thickness(22),
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x66, 0xFF, 0x4D, 0xB8)),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(25, 16, 29))
+        };
+
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Choose APK variant",
+            FontSize = 19,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 5)
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "The server will inspect the selected package before it enters the registry.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(182, 168, 186)),
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        var combo = new ComboBox
+        {
+            ItemsSource = new[] { "akane", "vk-stock" },
+            SelectedIndex = 0,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
         panel.Children.Add(combo);
-        var button = new Button { Content = "Continue", Padding = new Thickness(12,8,12,8) };
-        button.Click += (_, _) => { SelectedVariant = combo.SelectedItem?.ToString() ?? "akane"; DialogResult = true; };
+
+        var button = new Button
+        {
+            Content = "Continue",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MinWidth = 120,
+            Padding = new Thickness(16, 9, 16, 9)
+        };
+        button.Click += (_, _) =>
+        {
+            if (combo.SelectedItem is not string variant) return;
+            SelectedVariant = variant;
+            DialogResult = true;
+        };
         panel.Children.Add(button);
-        Content = panel;
+        border.Child = panel;
+        Content = border;
     }
 }
