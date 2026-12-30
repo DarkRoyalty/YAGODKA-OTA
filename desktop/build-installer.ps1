@@ -25,4 +25,12 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
+if ($env:YAGODKA_CODESIGN_PFX_BASE64 -and $env:YAGODKA_CODESIGN_PFX_PASSWORD) {
+    $installer = Join-Path $PSScriptRoot "artifacts\installer\YAGODKA-OTA-Setup-x64.exe"
+    & (Join-Path $PSScriptRoot "sign-artifacts.ps1") -Path $installer
+    if ($LASTEXITCODE -ne 0) { throw "Installer Authenticode signing failed." }
+} else {
+    Write-Warning "Code signing is not configured; the installer will remain unsigned."
+}
+
 Write-Host "YAGODKA OTA installer is ready under desktop\artifacts\installer." -ForegroundColor Green
