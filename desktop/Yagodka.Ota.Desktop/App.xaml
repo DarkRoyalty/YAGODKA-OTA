@@ -23,6 +23,43 @@
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
     </Style>
     <Style TargetType="TextBox"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="#FF100B14"/><Setter Property="BorderBrush" Value="#66FF4DB8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,5,0,12"/></Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Background" Value="{StaticResource PanelAltBrush}"/>
+      <Setter Property="BorderBrush" Value="#66FF4DB8"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="8,5"/>
+      <Setter Property="Margin" Value="0,5,0,12"/>
+    </Style>
+    <Style TargetType="ComboBoxItem">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+      <Setter Property="Padding" Value="9,7"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Style.Triggers>
+        <Trigger Property="IsHighlighted" Value="True">
+          <Setter Property="Background" Value="#FF38203B"/>
+          <Setter Property="Foreground" Value="#FFFF9AD8"/>
+        </Trigger>
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="#FF4A2450"/>
+          <Setter Property="Foreground" Value="#FFFFB5E4"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Background" Value="#FF24172B"/>
+      <Setter Property="BorderBrush" Value="#55FF4DB8"/>
+      <Setter Property="Padding" Value="9,8"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="DataGridCell">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="7,5"/>
+    </Style>
     <Style TargetType="PasswordBox"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="#FF100B14"/><Setter Property="BorderBrush" Value="#66FF4DB8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,5,0,12"/></Style>
     <Style TargetType="DataGrid"><Setter Property="Background" Value="{StaticResource PanelBrush}"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="RowBackground" Value="#FF19101D"/><Setter Property="AlternatingRowBackground" Value="#FF211629"/><Setter Property="BorderBrush" Value="#55FF4DB8"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="AutoGenerateColumns" Value="True"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="Margin" Value="0,12,0,12"/></Style>
   </Application.Resources>
