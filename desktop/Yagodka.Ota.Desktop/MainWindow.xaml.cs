@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using Forms = System.Windows.Forms;
 
 namespace Yagodka.Ota.Desktop;
 
@@ -14,10 +15,14 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<AdminDto> _admins = [];
     private readonly ObservableCollection<BackupArchiveDto> _backupArchives = [];
     private string _page = "Overview";
+    private readonly Forms.NotifyIcon _trayIcon;
+    private bool _allowClose;
 
     public MainWindow()
     {
         InitializeComponent();
+        _trayIcon = CreateTrayIcon();
+        StateChanged += MainWindow_StateChanged;
         OverviewChannelsGrid.ItemsSource = _channels;
         OverviewAuditGrid.ItemsSource = _audit;
         BuildsGrid.ItemsSource = _builds;
@@ -183,6 +188,7 @@ public partial class MainWindow : Window
         var variantDialog = new VariantPickerWindow { Owner = this };
         if (variantDialog.ShowDialog() != true) return;
         await _api!.UploadApkAsync(variantDialog.SelectedVariant, dialog.FileName);
+        NotifyTray("APK imported", $"{System.IO.Path.GetFileName(dialog.FileName)} was verified and added to the registry.");
         await RefreshDataAsync();
         ShowPage("APK Registry");
         MessageBox.Show(this, "APK imported and verified. It has not been published.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -203,6 +209,7 @@ public partial class MainWindow : Window
         if (!allow) return;
         await _api!.PublishAsync(channel.Id, buildId, allowNonIncreasing);
         await RefreshDataAsync();
+        NotifyTray("Release published", $"Artifact {buildId} was published to {channel.Id}.");
         MessageBox.Show(this, "Publication completed.", "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
@@ -381,10 +388,84 @@ public partial class MainWindow : Window
             var prompt = destructive ? "This will invoke the channel rollback. Continue?" : $"Confirm rollout action: {action}?";
             if (MessageBox.Show(this, prompt, $"Rollout {action}", MessageBoxButton.YesNo, destructive ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             await operation(channel.Id);
+            NotifyTray("Rollout updated", $"{channel.Id}: {action}.");
             await RefreshRolloutAsync();
             await RefreshDataAsync();
         });
     }
+
+    private Forms.NotifyIcon CreateTrayIcon()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Open YAGODKA OTA", null, (_, _) => RestoreFromTray());
+        menu.Items.Add("Refresh data", null, async (_, _) =>
+        {
+            if (_api is not null) await RunBusy(RefreshDataAsync);
+            else RestoreFromTray();
+        });
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Exit", null, (_, _) => ExitApplication());
+
+        var icon = new Forms.NotifyIcon
+        {
+            Text = "YAGODKA OTA",
+            Icon = System.Drawing.SystemIcons.Application,
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+        icon.DoubleClick += (_, _) => RestoreFromTray();
+        return icon;
+    }
+
+    private void NotifyTray(string title, string message)
+    {
+        if (!_trayIcon.Visible) return;
+        _trayIcon.BalloonTipTitle = title;
+        _trayIcon.BalloonTipText = message;
+        _trayIcon.BalloonTipIcon = Forms.ToolTipIcon.Info;
+        _trayIcon.ShowBalloonTip(4500);
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState != WindowState.Minimized) return;
+        Hide();
+        ShowInTaskbar = false;
+        NotifyTray("YAGODKA OTA is running", "The control center continues running in the notification area.");
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+            NotifyTray("YAGODKA OTA is still running", "Use the tray menu to reopen or exit the application.");
+            return;
+        }
+
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        _api?.Dispose();
+        base.OnClosing(e);
+    }
+
+    private void ExitApplication()
+    {
+        _allowClose = true;
+        Close();
+        System.Windows.Application.Current.Shutdown();
+    }
+
 
 
 }
