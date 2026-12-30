@@ -21,6 +21,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Audit history, storage status, backup scheduler status, backup archive listing and integrity verification.
 - Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
 - Connection diagnostics against the existing public `/api/v1/meta` endpoint, including API version, server clock and measured response time.
+- Consistent YAGODKA dark styling across tables, selectors, modal APK variant selection, keyboard focus, hover, pressed and disabled button states.
 
 Database restore and destructive recovery operations remain server-side CLI workflows. The desktop client does not expose a remote shell or embed server filesystem paths.
 
