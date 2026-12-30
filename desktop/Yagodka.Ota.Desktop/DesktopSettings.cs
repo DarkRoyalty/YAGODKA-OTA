@@ -20,7 +20,10 @@ internal static class DesktopSettings
                 using var document = JsonDocument.Parse(File.ReadAllText(SettingsPath));
                 if (document.RootElement.TryGetProperty("apiAddress", out var value) &&
                     Uri.TryCreate(value.GetString(), UriKind.Absolute, out var uri) &&
-                    (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
+                    (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) &&
+                    string.IsNullOrEmpty(uri.UserInfo) &&
+                    string.IsNullOrEmpty(uri.Query) &&
+                    string.IsNullOrEmpty(uri.Fragment))
                     return uri.ToString();
             }
         }
@@ -44,17 +47,32 @@ internal static class DesktopSettings
 
     public static void Save(string address, DesktopPreferences preferences)
     {
+        if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) ||
+            string.IsNullOrWhiteSpace(uri.Host) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+            throw new ArgumentException("The API address must use HTTPS (or localhost HTTP) and cannot contain credentials, query parameters or fragments.", nameof(address));
+
         Directory.CreateDirectory(SettingsDirectory);
-        var temporary = SettingsPath + ".tmp";
+        var temporary = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var payload = JsonSerializer.Serialize(new
         {
-            apiAddress = address.Trim(),
+            apiAddress = uri.ToString(),
             notificationsEnabled = preferences.NotificationsEnabled,
             minimizeToTray = preferences.MinimizeToTray
         });
-        File.WriteAllText(temporary, payload);
-        if (File.Exists(SettingsPath)) File.Replace(temporary, SettingsPath, null);
-        else File.Move(temporary, SettingsPath);
+        try
+        {
+            File.WriteAllText(temporary, payload);
+            if (File.Exists(SettingsPath)) File.Replace(temporary, SettingsPath, null);
+            else File.Move(temporary, SettingsPath);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
     }
 
     public static void SaveApiAddress(string address) => Save(address, LoadPreferences());
