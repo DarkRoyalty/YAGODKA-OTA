@@ -38,6 +38,48 @@ public partial class MainWindow : Window
     }
 
     private void SetStatus(string message) => GlobalStatus.Text = message;
+
+    private void ClearAuthenticatedState(string connectionMessage)
+    {
+        _api?.Dispose();
+        _api = null;
+
+        PasswordInput.Clear();
+        TotpBox.Clear();
+        MfaCodeBox.Clear();
+        MfaSecretLabel.Text = "—";
+        MfaUriLabel.Text = "—";
+        MfaStatusLabel.Text = "MFA status: —";
+
+        _channels.Clear();
+        _builds.Clear();
+        _audit.Clear();
+        _admins.Clear();
+        _backupArchives.Clear();
+
+        PublishBuildCombo.ItemsSource = null;
+        RolloutChannelCombo.ItemsSource = null;
+        GitHubChannelCombo.ItemsSource = null;
+        AdminsNavButton.Visibility = Visibility.Collapsed;
+        VerifyBackupButton.Visibility = Visibility.Collapsed;
+        ImportApkButton.Visibility = Visibility.Collapsed;
+        PublishButton.Visibility = Visibility.Collapsed;
+        RollbackChannelButton.Visibility = Visibility.Collapsed;
+        ImportGitHubButton.Visibility = Visibility.Collapsed;
+        StartRolloutButton.Visibility = Visibility.Collapsed;
+        AdvanceRolloutButton.Visibility = Visibility.Collapsed;
+        PauseRolloutButton.Visibility = Visibility.Collapsed;
+        ResumeRolloutButton.Visibility = Visibility.Collapsed;
+        RollbackRolloutButton.Visibility = Visibility.Collapsed;
+
+        WorkspaceView.Visibility = Visibility.Collapsed;
+        LoginView.Visibility = Visibility.Visible;
+        LogoutButton.Visibility = Visibility.Collapsed;
+        IdentityLabel.Text = "Signed out";
+        ConnectionLabel.Text = connectionMessage;
+        ShowPage("Overview");
+    }
+
     private async Task RunBusy(Func<Task> action)
     {
         try { IsEnabled = false; await action(); }
@@ -46,15 +88,7 @@ public partial class MainWindow : Window
             MessageBox.Show(this, ex.Message, "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Warning);
             SetStatus("Operation failed");
             if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } && WorkspaceView.Visibility == Visibility.Visible)
-            {
-                _api?.Dispose();
-                _api = null;
-                WorkspaceView.Visibility = Visibility.Collapsed;
-                LoginView.Visibility = Visibility.Visible;
-                LogoutButton.Visibility = Visibility.Collapsed;
-                IdentityLabel.Text = "Signed out";
-                ConnectionLabel.Text = "● Session expired";
-            }
+                ClearAuthenticatedState("● Session expired");
         }
         finally { IsEnabled = true; }
     }
@@ -63,18 +97,29 @@ public partial class MainWindow : Window
     {
         _api?.Dispose();
         _api = new OtaApiClient(ApiAddressBox.Text);
-        var identity = await _api.LoginAsync(UsernameBox.Text, PasswordInput.Password, TotpBox.Text);
-        DesktopSettings.SaveApiAddress(ApiAddressBox.Text.Trim());
-        LoginView.Visibility = Visibility.Collapsed;
-        WorkspaceView.Visibility = Visibility.Visible;
-        LogoutButton.Visibility = Visibility.Visible;
-        IdentityLabel.Text = $"{identity.Username} · {identity.Role}";
-        ConnectionLabel.Text = "● Connected";
-        PasswordInput.Clear();
-        TotpBox.Clear();
-        LoginMessage.Text = "";
-        await RefreshDataAsync();
-        ShowPage("Overview");
+        try
+        {
+            var identity = await _api.LoginAsync(UsernameBox.Text, PasswordInput.Password, TotpBox.Text);
+            DesktopSettings.SaveApiAddress(ApiAddressBox.Text.Trim());
+            LoginView.Visibility = Visibility.Collapsed;
+            WorkspaceView.Visibility = Visibility.Visible;
+            LogoutButton.Visibility = Visibility.Visible;
+            IdentityLabel.Text = $"{identity.Username} · {identity.Role}";
+            ConnectionLabel.Text = "● Connected";
+            PasswordInput.Clear();
+            TotpBox.Clear();
+            LoginMessage.Text = "";
+            await RefreshDataAsync();
+            ShowPage("Overview");
+        }
+        catch
+        {
+            _api.Dispose();
+            _api = null;
+            PasswordInput.Clear();
+            TotpBox.Clear();
+            throw;
+        }
     });
 
     private async Task RefreshDataAsync()
@@ -230,13 +275,16 @@ public partial class MainWindow : Window
 
     private async void Logout_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api is not null) { await _api.LogoutAsync(); _api.Dispose(); _api = null; }
-        WorkspaceView.Visibility = Visibility.Collapsed;
-        LoginView.Visibility = Visibility.Visible;
-        LogoutButton.Visibility = Visibility.Collapsed;
-        IdentityLabel.Text = "Signed out";
-        ConnectionLabel.Text = "● Not connected";
-        SetStatus("Signed out");
+        try
+        {
+            if (_api is not null)
+                await _api.LogoutAsync();
+        }
+        finally
+        {
+            ClearAuthenticatedState("● Not connected");
+            SetStatus("Signed out");
+        }
     });
 
 
