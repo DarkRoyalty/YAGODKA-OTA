@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private string _page = "Overview";
     private readonly Forms.NotifyIcon _trayIcon;
     private bool _allowClose;
+    private DesktopPreferences _preferences = DesktopSettings.LoadPreferences();
 
     public MainWindow()
     {
@@ -31,6 +32,9 @@ public partial class MainWindow : Window
         AdminsGrid.ItemsSource = _admins;
         BackupsGrid.ItemsSource = _backupArchives;
         ApiAddressBox.Text = DesktopSettings.LoadApiAddress();
+        SettingsApiAddressBox.Text = ApiAddressBox.Text;
+        NotificationsEnabledCheck.IsChecked = _preferences.NotificationsEnabled;
+        MinimizeToTrayCheck.IsChecked = _preferences.MinimizeToTray;
     }
 
     private void SetStatus(string message) => GlobalStatus.Text = message;
@@ -117,6 +121,7 @@ public partial class MainWindow : Window
     {
         _page = page;
         OverviewPage.Visibility = page == "Overview" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
         BuildsPage.Visibility = page == "APK Registry" ? Visibility.Visible : Visibility.Collapsed;
         ChannelsPage.Visibility = page == "Release Channels" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = page == "History & Audit" ? Visibility.Visible : Visibility.Collapsed;
@@ -126,7 +131,7 @@ public partial class MainWindow : Window
         RolloutPage.Visibility = page == "Rollout Manager" ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = page == "Storage & Backups" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
-        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "Security & MFA" => "Protect this administrator account with an authenticator app", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
+        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "Security & MFA" => "Protect this administrator account with an authenticator app", "History & Audit" => "Administrative actions and publication history", "Settings" => "Local application preferences and connection configuration", _ => "Artifact storage and disaster recovery" };
     }
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowPage("Overview");
     private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("APK Registry");
@@ -154,6 +159,30 @@ public partial class MainWindow : Window
         await RunBusy(RefreshRolloutAsync);
     }
     private void Storage_Click(object sender, RoutedEventArgs e) => ShowPage("Storage & Backups");
+    private void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsApiAddressBox.Text = DesktopSettings.LoadApiAddress();
+        NotificationsEnabledCheck.IsChecked = _preferences.NotificationsEnabled;
+        MinimizeToTrayCheck.IsChecked = _preferences.MinimizeToTray;
+        SettingsSaveStatus.Text = "";
+        ShowPage("Settings");
+    }
+
+    private void SaveSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var address = SettingsApiAddressBox.Text.Trim();
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
+            throw new InvalidOperationException("Use an HTTPS API address. HTTP is allowed only for localhost development.");
+
+        _preferences = new DesktopPreferences(
+            NotificationsEnabledCheck.IsChecked == true,
+            MinimizeToTrayCheck.IsChecked == true);
+        DesktopSettings.Save(uri.ToString(), _preferences);
+        ApiAddressBox.Text = uri.ToString();
+        SettingsSaveStatus.Text = "Preferences saved for this Windows user.";
+        SetStatus("Desktop preferences saved");
+    }
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshDataAsync);
     private void ChannelsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBuildChoices();
 
@@ -419,7 +448,7 @@ public partial class MainWindow : Window
 
     private void NotifyTray(string title, string message)
     {
-        if (!_trayIcon.Visible) return;
+        if (!_trayIcon.Visible || !_preferences.NotificationsEnabled) return;
         _trayIcon.BalloonTipTitle = title;
         _trayIcon.BalloonTipText = message;
         _trayIcon.BalloonTipIcon = Forms.ToolTipIcon.Info;
@@ -428,7 +457,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
-        if (WindowState != WindowState.Minimized) return;
+        if (WindowState != WindowState.Minimized || !_preferences.MinimizeToTray) return;
         Hide();
         ShowInTaskbar = false;
         NotifyTray("YAGODKA OTA is running", "The control center continues running in the notification area.");
