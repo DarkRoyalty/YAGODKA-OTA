@@ -139,11 +139,15 @@ public sealed class OtaApiClient : IDisposable
     public async Task<JsonElement> EnrollMfaAsync(CancellationToken ct = default) =>
         await PostJsonAsync("api/v1/auth/mfa/enroll", new { }, ct);
 
-    public async Task ConfirmMfaAsync(string code, CancellationToken ct = default) =>
+    public async Task ConfirmMfaAsync(string code, CancellationToken ct = default)
+    {
         _ = await PostJsonAsync("api/v1/auth/mfa/confirm", new { code }, ct);
+    }
 
-    public async Task DisableMfaAsync(string code, CancellationToken ct = default) =>
+    public async Task DisableMfaAsync(string code, CancellationToken ct = default)
+    {
         _ = await PostJsonAsync("api/v1/auth/mfa/disable", new { code }, ct);
+    }
 
     public async Task<List<AdminDto>> GetAdminsAsync(CancellationToken ct = default)
     {
