@@ -54,3 +54,24 @@ dotnet publish .\desktop\Yagodka.Ota.Desktop\Yagodka.Ota.Desktop.csproj -c Relea
 The self-contained executable is produced under `desktop\artifacts\win-x64\YAGODKA OTA.exe` when using the script. GitHub Actions also creates a downloadable Windows x64 build artifact when desktop sources change on `main`.
 
 The desktop client never embeds database credentials, GitHub tokens, S3 keys, APK signing keys or manifest private keys. Those remain on the server. Password and TOTP are not persisted. The API session is held in an in-memory cookie container and is revoked on sign-out.
+
+
+## Desktop settings
+
+The Settings page stores the API address for the next sign-in, notification preference and minimize-to-tray preference in the current Windows user's Local AppData folder. It does not store passwords, TOTP codes, session cookies or API secrets. Switching the saved API address does not change an already authenticated session; sign out and reconnect to use it.
+
+## Build a Windows installer
+
+Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\desktop\build-installer.ps1
+```
+
+The script publishes the self-contained EXE and compiles `desktop\installer\YAGODKA-OTA.iss`. The installer output is written to `desktop\artifacts\installer`.
+
+## Authenticode signing
+
+Production distribution should use an organization-controlled code-signing certificate. The signing script accepts a PFX supplied through process environment variables; it writes the PFX to a uniquely named temporary file, removes it in a `finally` block, signs with SHA-256 and an RFC 3161 timestamp, then verifies the signature.
+
+Set `YAGODKA_CODESIGN_PFX_BASE64` to the base64-encoded PFX and `YAGODKA_CODESIGN_PFX_PASSWORD` to its password in the build environment. Do not commit the certificate, password, or base64 value to the repository. Without both variables, builds remain unsigned and the scripts print a warning. A signed update mechanism is deliberately not enabled until a trusted publisher certificate and update manifest distribution policy are established.
