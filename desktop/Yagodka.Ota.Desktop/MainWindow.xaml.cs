@@ -184,6 +184,157 @@ public partial class MainWindow : Window
         await _api!.RollbackAsync(channel.Id);
         await RefreshDataAsync();
     });
+
+    private async void MfaEnroll_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        if (_api.Identity?.MfaEnabled == true) throw new InvalidOperationException("MFA is already enabled.");
+        var result = await _api.EnrollMfaAsync();
+        MfaSecretLabel.Text = result.TryGetProperty("secret", out var secret) ? secret.ToString() : "Unavailable";
+        MfaUriLabel.Text = result.TryGetProperty("otpauth_uri", out var uri) ? uri.ToString() : "Unavailable";
+        MfaStatusLabel.Text = "MFA status: enrollment pending — confirm with an authenticator code";
+    });
+
+    private async void MfaConfirm_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        if (string.IsNullOrWhiteSpace(MfaCodeBox.Text)) throw new InvalidOperationException("Enter the current authenticator code.");
+        await _api.ConfirmMfaAsync(MfaCodeBox.Text.Trim());
+        _api.SetMfaEnabled(true);
+        MfaStatusLabel.Text = "MFA status: enabled";
+        MfaSecretLabel.Text = "Hidden after confirmation";
+        MfaUriLabel.Text = "—";
+        MfaCodeBox.Clear();
+        MessageBox.Show(this, "Multi-factor authentication is enabled for this account.", "Security updated", MessageBoxButton.OK, MessageBoxImage.Information);
+    });
+
+    private async void MfaDisable_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        if (_api.Identity?.MfaEnabled != true) throw new InvalidOperationException("MFA is not enabled.");
+        if (string.IsNullOrWhiteSpace(MfaCodeBox.Text)) throw new InvalidOperationException("Enter the current authenticator code to disable MFA.");
+        if (MessageBox.Show(this, "Disable multi-factor authentication for this account?", "Confirm MFA disable", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await _api.DisableMfaAsync(MfaCodeBox.Text.Trim());
+        _api.SetMfaEnabled(false);
+        MfaStatusLabel.Text = "MFA status: not enabled";
+        MfaSecretLabel.Text = "—";
+        MfaUriLabel.Text = "—";
+        MfaCodeBox.Clear();
+    });
+
+    private void AdminsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AdminsGrid.SelectedItem is not AdminDto admin) return;
+        AdminRoleCombo.SelectedIndex = admin.Role switch { "owner" => 0, "admin" => 1, _ => 2 };
+    }
+
+    private async void ApplyAdminRole_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api?.Identity?.Role != "owner") throw new InvalidOperationException("Only an owner can manage administrator accounts.");
+        if (AdminsGrid.SelectedItem is not AdminDto admin) throw new InvalidOperationException("Select an administrator.");
+        var role = (AdminRoleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? admin.Role;
+        if (role == admin.Role) return;
+        var selfWarning = admin.Username == _api.Identity.Username ? "\\nYou are changing your own account role." : "";
+        if (MessageBox.Show(this, $"Change {admin.Username} role from {admin.Role} to {role}?{selfWarning}", "Confirm role change", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await _api.UpdateAdminAsync(admin.Id, role, admin.Disabled);
+        await RefreshDataAsync();
+    });
+
+    private async void ToggleAdmin_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api?.Identity?.Role != "owner") throw new InvalidOperationException("Only an owner can manage administrator accounts.");
+        if (AdminsGrid.SelectedItem is not AdminDto admin) throw new InvalidOperationException("Select an administrator.");
+        var nextDisabled = !admin.Disabled;
+        if (admin.Username == _api.Identity.Username && nextDisabled)
+            throw new InvalidOperationException("You cannot disable the account currently used by this desktop session.");
+        var verb = nextDisabled ? "disable" : "enable";
+        if (MessageBox.Show(this, $"{verb} account {admin.Username}?", "Confirm account change", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await _api.UpdateAdminAsync(admin.Id, admin.Role, nextDisabled);
+        await RefreshDataAsync();
+    });
+
+    private async void LoadGitHub_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        var assets = await _api.GetGitHubAssetsAsync();
+        GitHubAssetsGrid.ItemsSource = assets;
+        GitHubRepositoryLabel.Text = $"Repository: {_api.GitHubRepository} · {assets.Count} APK assets";
+        SetStatus($"Loaded GitHub assets at {DateTime.Now:T}");
+    });
+
+    private async void ImportGitHub_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot import APKs.");
+        if (GitHubAssetsGrid.SelectedItem is not GitHubAssetDto asset) throw new InvalidOperationException("Select an APK asset from the release list.");
+        var variant = (GitHubVariantCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "akane";
+        var channelId = GitHubChannelCombo.SelectedValue as string;
+        if (channelId is not null && _channels.FirstOrDefault(c => c.Id == channelId)?.Variant != variant)
+            throw new InvalidOperationException("The selected channel does not match the APK variant.");
+        if (MessageBox.Show(this, $"Import {asset.Name} from {asset.Tag}?\\nThe server will verify package ID and signing certificate. This does not publish the APK.", "Confirm GitHub import", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await _api!.ImportGitHubAssetAsync(asset.AssetId, variant, channelId);
+        await RefreshDataAsync();
+        MessageBox.Show(this, "APK imported and verified. Publication remains a separate action.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
+    });
+
+    private async void RolloutChannel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_api is null || !IsLoaded || RolloutPage.Visibility != Visibility.Visible) return;
+        await RunBusy(RefreshRolloutAsync);
+    }
+
+    private async void RefreshRollout_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshRolloutAsync);
+
+    private async Task RefreshRolloutAsync()
+    {
+        if (_api is null || RolloutChannelCombo.SelectedItem is not ChannelDto channel) return;
+        var state = await _api.GetRolloutAsync(channel.Id);
+        var metrics = await _api.GetRolloutMetricsAsync(channel.Id);
+        var stage = state.TryGetProperty("stage", out var st) ? st.ToString() : "internal";
+        var status = state.TryGetProperty("status", out var ss) ? ss.ToString() : "not_started";
+        var percent = state.TryGetProperty("percent", out var pc) && pc.ValueKind == System.Text.Json.JsonValueKind.Number ? pc.GetInt32() : 0;
+        var buildId = state.TryGetProperty("build_id", out var bi) ? bi.ToString() : "—";
+        RolloutBuildLabel.Text = $"Channel: {channel.Id} · Artifact: {buildId}";
+        RolloutStageLabel.Text = $"{stage.ToUpperInvariant()} · {percent}% · {status.Replace('_', ' ')}";
+        RolloutProgress.Value = Math.Clamp(percent, 0, 100);
+        var downloaded = metrics.TryGetProperty("downloaded", out var d) ? d.ToString() : "0";
+        var installed = metrics.TryGetProperty("installed", out var ins) ? ins.ToString() : "0";
+        var failed = metrics.TryGetProperty("failed", out var fail) ? fail.ToString() : "0";
+        var devices = metrics.TryGetProperty("unique_devices", out var dev) ? dev.ToString() : "0";
+        var failureRate = metrics.TryGetProperty("failure_rate", out var fr) && fr.ValueKind == System.Text.Json.JsonValueKind.Number ? $"{fr.GetDouble():P1}" : "n/a";
+        RolloutMetricsLabel.Text = $"Telemetry · downloads: {downloaded} · installs: {installed} · failures: {failed} · unique devices: {devices} · failure rate: {failureRate}";
+    }
+
+    private async void StartRollout_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot manage rollouts.");
+        if (RolloutChannelCombo.SelectedItem is not ChannelDto channel || string.IsNullOrWhiteSpace(channel.CurrentBuild))
+            throw new InvalidOperationException("Select a channel with a published artifact.");
+        if (MessageBox.Show(this, $"Start staged rollout for {channel.Id}, beginning with the internal stage?", "Start rollout", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        await _api!.StartRolloutAsync(channel.Id, channel.CurrentBuild);
+        await RefreshRolloutAsync();
+        await RefreshDataAsync();
+    });
+
+    private async void AdvanceRollout_Click(object sender, RoutedEventArgs e) => await RunRolloutActionAsync("advance", async id => await _api!.AdvanceRolloutAsync(id));
+    private async void PauseRollout_Click(object sender, RoutedEventArgs e) => await RunRolloutActionAsync("pause", async id => await _api!.PauseRolloutAsync(id));
+    private async void ResumeRollout_Click(object sender, RoutedEventArgs e) => await RunRolloutActionAsync("resume", async id => await _api!.ResumeRolloutAsync(id));
+    private async void RollbackRollout_Click(object sender, RoutedEventArgs e) => await RunRolloutActionAsync("rollback", async id => await _api!.RollbackRolloutAsync(id), true);
+
+    private async Task RunRolloutActionAsync(string action, Func<string, Task<System.Text.Json.JsonElement>> operation, bool destructive = false)
+    {
+        await RunBusy(async () =>
+        {
+            if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot manage rollouts.");
+            if (RolloutChannelCombo.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a rollout channel.");
+            var prompt = destructive ? "This will invoke the channel rollback. Continue?" : $"Confirm rollout action: {action}?";
+            if (MessageBox.Show(this, prompt, $"Rollout {action}", MessageBoxButton.YesNo, destructive ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            await operation(channel.Id);
+            await RefreshRolloutAsync();
+            await RefreshDataAsync();
+        });
+    }
+
+
 }
 
 public sealed record BuildOption(string Id, string Display);
