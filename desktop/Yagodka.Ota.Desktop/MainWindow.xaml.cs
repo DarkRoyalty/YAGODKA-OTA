@@ -114,10 +114,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            _api.Dispose();
-            _api = null;
-            PasswordInput.Clear();
-            TotpBox.Clear();
+            ClearAuthenticatedState("● Sign-in failed");
             throw;
         }
     });
