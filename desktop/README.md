@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File .\\desktop\\sign-update-manifest.ps1 `
   -ManifestPath .\\release\\update-manifest.json
 ```
 
-The signer checks that the PFX certificate matches the separately pinned thumbprint, is currently valid, and contains an RSA private key of at least 2048 bits. It signs the exact manifest file bytes using RSA/SHA-256 PKCS#1 v1.5 and writes a Base64 `.sig` file. The temporary PFX file is removed after signing. Supply secrets only through protected environment variables; never commit them or print them in CI logs.
+The signer checks that the PFX certificate matches the separately pinned thumbprint, is currently valid, permits digital signatures/code signing, and contains an RSA private key of at least 2048 bits. It imports the PFX directly from memory using an ephemeral key context (no temporary PFX file), signs the exact manifest file bytes using RSA/SHA-256 PKCS#1 v1.5, writes a Base64 `.sig` file, then disposes the key objects and clears the decoded PFX byte buffer. Supply secrets only through protected environment variables; never commit them or print them in CI logs.
 
 Before any future installer/updater consumes a downloaded package, verify the actual Windows Authenticode signature as well as the manifest hash and size. The standalone fail-closed check is:
 
