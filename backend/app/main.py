@@ -888,7 +888,8 @@ def get_storage_status(_: AdminUser = Depends(current_admin)):
 
 @app.get("/api/v1/backups/archives")
 def list_backup_archives(_: AdminUser = Depends(current_admin)):
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    if not BACKUP_DIR.is_dir():
+        return {"items": [], "total": 0}
     items = []
     for archive in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar"), key=lambda item: item.stat().st_mtime, reverse=True):
         if not archive.is_file() or archive.is_symlink():
