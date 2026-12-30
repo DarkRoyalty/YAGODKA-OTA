@@ -47,6 +47,16 @@
         </Trigger>
       </Style.Triggers>
     </Style>
+    <Style TargetType="DataGridRow">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Background" Value="{StaticResource PanelBrush}"/>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True">
+          <Setter Property="Background" Value="#FF4A2450"/>
+          <Setter Property="Foreground" Value="#FFFFB5E4"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
     <Style TargetType="DataGridColumnHeader">
       <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
       <Setter Property="Background" Value="#FF24172B"/>
