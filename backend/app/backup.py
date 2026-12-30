@@ -8,8 +8,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -370,16 +369,18 @@ def download_remote_backup(file_name: str, destination: Path) -> Path:
                 output.write(chunk)
                 digest.update(chunk)
                 size += len(chunk)
+        expected_hash = str(head.get("Metadata", {}).get("sha256", ""))
+        if size != int(head.get("ContentLength", -1)) or not expected_hash or digest.hexdigest() != expected_hash:
+            raise RuntimeError("Downloaded remote backup failed size or SHA-256 verification")
+        verify_backup(partial)
+        os.chmod(partial, 0o600)
+        os.replace(partial, destination)
+        return destination
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
     finally:
         response["Body"].close()
-    expected_hash = str(head.get("Metadata", {}).get("sha256", ""))
-    if size != int(head.get("ContentLength", -1)) or (expected_hash and digest.hexdigest() != expected_hash):
-        partial.unlink(missing_ok=True)
-        raise RuntimeError("Downloaded remote backup failed size or SHA-256 verification")
-    os.chmod(partial, 0o600)
-    os.replace(partial, destination)
-    verify_backup(destination)
-    return destination
 
 
 def restore_backup(path: Path) -> dict:
