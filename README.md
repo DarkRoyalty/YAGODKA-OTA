@@ -4,7 +4,7 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 
 ## Current implementation
 
-- FastAPI backend and React + TypeScript administration dashboard.
+- FastAPI backend and a native Windows desktop administration client (.NET 10 / WPF). The previous React dashboard is retained temporarily during the desktop transition, but the desktop app is the primary operator interface.
 - PostgreSQL persistence with SQLAlchemy and Alembic migrations.
 - Four seeded release channels: stable/beta × akane/vk-stock.
 - APK registry endpoints with filtering and pagination.
@@ -43,10 +43,23 @@ The APK volume is private and is not served as a public static directory. Databa
 - Android installation must always use the system installation flow and user confirmation.
 - Never commit production secrets, signing keys, keystores, tokens or `.env` files.
 
+## Windows desktop application
+
+The primary administration experience is being moved to a native Windows executable. The WPF client connects directly to the existing FastAPI service over HTTPS; the backend remains responsible for authentication, role enforcement, APK verification, immutable artifact storage, release publication, rollout state, audit history and backups. No database passwords, GitHub tokens, S3 credentials, APK signing keys or manifest private keys are embedded in the EXE.
+
+The initial desktop client includes administrator sign-in with optional TOTP, overview, APK registry/import, release channel publication and rollback, audit history, and storage/backup status. Publishing always runs the server-side release-readiness checks and requires a separate confirmation. Viewer role is read-only. Build a self-contained Windows x64 executable with:
+
+```powershell
+dotnet publish desktop/Yagodka.Ota.Desktop/Yagodka.Ota.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+```
+
+GitHub Actions also produces a downloadable Windows x64 build artifact whenever desktop sources change on `main`. See [desktop/README.md](desktop/README.md) for setup and API-origin requirements. The desktop client sends the API origin for the existing login/CSRF checks; include that HTTPS origin in `OTA_ALLOWED_ORIGINS`.
+
 ## Architecture
 
 - `backend/` — FastAPI, SQLAlchemy, Alembic and APK inspection.
-- `web/` — React + TypeScript administration dashboard.
+- `desktop/` — native Windows administration application and single-file EXE publishing workflow.
+- `web/` — legacy React dashboard retained during migration; not required by the desktop client.
 - `android/` — planned Kotlin updater integration.
 - `deploy/` — deployment configuration.
 
