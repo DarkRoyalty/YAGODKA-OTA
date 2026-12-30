@@ -93,4 +93,17 @@ The signed manifest payload is UTF-8 JSON. Its detached signature is Base64-enco
 }
 ```
 
+
+Before any future installer/updater consumes a downloaded package, verify the actual Windows Authenticode signature as well as the manifest hash and size. The standalone fail-closed check is:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\\desktop\\verify-update-package.ps1 `
+  -Path .\\download\\YAGODKA-OTA.exe `
+  -ExpectedSha256 <sha256-from-verified-manifest> `
+  -ExpectedSizeBytes <size_bytes-from-verified-manifest> `
+  -ExpectedPublisherThumbprint <pinned-40-hex-thumbprint>
+```
+
+This uses Windows Authenticode trust validation and requires the signer's certificate thumbprint to match the separately pinned publisher identity. A thumbprint merely written into the JSON manifest is not proof of the downloaded file's signer. The script is a verification utility only; it does not install or launch the package. The updater remains disabled until the release owner configures the real certificate, host allowlist, endpoint and rotation procedure.
+
 The example host and digest above are placeholders, not a live update source. Do not enable update delivery until a real release origin and publisher identity have been configured and reviewed. The Settings diagnostics check API reachability only; it is not a database or backup integrity health check. Do not treat a successful metadata response as proof that every backend dependency is healthy.
