@@ -32,6 +32,13 @@ internal static class UpdateManifestSecurity
             throw new InvalidOperationException("The trusted update publisher certificate is not configured.");
         if (string.IsNullOrWhiteSpace(expectedPublisherThumbprint))
             throw new InvalidOperationException("The trusted update publisher thumbprint is not configured.");
+        if (allowedDownloadHosts is null || allowedDownloadHosts.Count == 0 ||
+            allowedDownloadHosts.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidOperationException("At least one explicit update download host must be allowlisted.");
+        if (string.IsNullOrWhiteSpace(detachedSignatureBase64))
+            throw new CryptographicException("The update manifest signature is missing.");
+        if (currentVersion is null)
+            throw new ArgumentNullException(nameof(currentVersion));
 
         using var certificate = X509Certificate2.CreateFromPem(publisherCertificatePem);
         var actualThumbprint = NormalizeThumbprint(certificate.Thumbprint);
