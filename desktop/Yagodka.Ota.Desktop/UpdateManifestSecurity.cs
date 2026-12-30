@@ -51,6 +51,8 @@ internal static class UpdateManifestSecurity
 
         using var rsa = certificate.GetRSAPublicKey()
             ?? throw new CryptographicException("The pinned publisher certificate does not contain an RSA public key.");
+        if (rsa.KeySize < 2048)
+            throw new CryptographicException("The pinned publisher RSA key is too small.");
         if (!rsa.VerifyData(manifestBytes, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
             throw new CryptographicException("The update manifest signature is invalid.");
 
@@ -58,7 +60,7 @@ internal static class UpdateManifestSecurity
             ?? throw new InvalidDataException("The update manifest is empty.");
         if (!Version.TryParse(manifest.Version, out var releaseVersion) || releaseVersion <= currentVersion)
             throw new InvalidDataException("The update version is invalid or is not newer than the installed version.");
-        if (!Version.TryParse(manifest.MinimumSupportedVersion, out var minimumVersion))
+        if (!Version.TryParse(manifest.MinimumSupportedVersion, out var minimumVersion) || minimumVersion > releaseVersion)
             throw new InvalidDataException("The minimum supported desktop version is invalid.");
         if (currentVersion < minimumVersion)
             throw new InvalidOperationException("This update requires a newer supported desktop baseline.");
@@ -66,20 +68,23 @@ internal static class UpdateManifestSecurity
         if (!Uri.TryCreate(manifest.DownloadUrl, UriKind.Absolute, out var downloadUri) ||
             downloadUri.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(downloadUri.UserInfo) ||
-            !allowedDownloadHosts.Contains(downloadUri.IdnHost))
+            !allowedDownloadHosts.Any(host => string.Equals(host, downloadUri.IdnHost, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The update download URL is not HTTPS or its host is not allowlisted.");
 
         if (manifest.SizeBytes is < 1 or > MaximumPackageSizeBytes)
             throw new InvalidDataException("The update package size is outside the permitted range.");
-        if (manifest.Sha256.Length != 64 || !manifest.Sha256.All(Uri.IsHexDigit))
+        if (string.IsNullOrWhiteSpace(manifest.Sha256) || manifest.Sha256.Length != 64 || !manifest.Sha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("The update package SHA-256 value is invalid.");
-        if (!string.Equals(
+        if (string.IsNullOrWhiteSpace(manifest.PublisherThumbprint) ||
+            !string.Equals(
                 NormalizeThumbprint(manifest.PublisherThumbprint),
                 expectedThumbprint,
                 StringComparison.Ordinal))
             throw new CryptographicException("The package publisher does not match the pinned update publisher.");
         if (string.IsNullOrWhiteSpace(manifest.ReleaseNotes) || manifest.ReleaseNotes.Length > 12000)
             throw new InvalidDataException("Update release notes are missing or too long.");
+        if (manifest.PublishedAtUtc == default || manifest.PublishedAtUtc > now.AddMinutes(5))
+            throw new InvalidDataException("The update publication timestamp is missing or is in the future.");
 
         return new VerifiedUpdateManifest(
             releaseVersion,
