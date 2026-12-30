@@ -1,0 +1,139 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Yagodka.Ota.Desktop;
+
+public sealed class OtaApiClient : IDisposable
+{
+    private readonly CookieContainer _cookies = new();
+    private readonly HttpClient _http;
+    private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { PropertyNameCaseInsensitive = true };
+    public Uri BaseUri { get; }
+    public string? CsrfToken { get; private set; }
+    public AdminIdentity? Identity { get; private set; }
+
+    public OtaApiClient(string baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
+            throw new ArgumentException("Enter a valid HTTP(S) API address.");
+        BaseUri = uri;
+        var handler = new HttpClientHandler { CookieContainer = _cookies, UseCookies = true, AutomaticDecompression = DecompressionMethods.All };
+        _http = new HttpClient(handler) { BaseAddress = BaseUri, Timeout = TimeSpan.FromMinutes(5) };
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("Origin", BaseUri.GetLeftPart(UriPartial.Authority));
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("YAGODKA-OTA-Desktop/1.0");
+    }
+
+    private string Url(string path) => path.TrimStart('/');
+
+    private async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct = default)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            string detail = body;
+            try { using var doc = JsonDocument.Parse(body); detail = doc.RootElement.TryGetProperty("detail", out var d) ? d.ToString() : body; } catch { }
+            throw new HttpRequestException($"API {(int)response.StatusCode}: {detail}", null, response.StatusCode);
+        }
+        return JsonSerializer.Deserialize<T>(body, _json) ?? throw new InvalidDataException("The API returned an empty response.");
+    }
+
+    public async Task<AdminIdentity> LoginAsync(string username, string password, string? totp, CancellationToken ct = default)
+    {
+        var response = await _http.PostAsJsonAsync(Url("api/v1/auth/login"), new { username, password, totp_code = string.IsNullOrWhiteSpace(totp) ? null : totp }, _json, ct);
+        var data = await ReadAsync<LoginResponse>(response, ct);
+        CsrfToken = data.CsrfToken;
+        Identity = new AdminIdentity(data.Id, data.Username, data.Role, data.CsrfToken, data.MfaEnabled);
+        return Identity;
+    }
+
+    public async Task LogoutAsync(CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("api/v1/auth/logout"));
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<JsonElement>(response, ct);
+        CsrfToken = null; Identity = null;
+    }
+
+    public async Task<List<ChannelDto>> GetChannelsAsync(CancellationToken ct = default) =>
+        await _http.GetFromJsonAsync<List<ChannelDto>>(Url("api/v1/channels"), _json, ct) ?? [];
+
+    public async Task<List<BuildDto>> GetBuildsAsync(CancellationToken ct = default) =>
+        await _http.GetFromJsonAsync<List<BuildDto>>(Url("api/v1/builds?limit=100"), _json, ct) ?? [];
+
+    public async Task<List<AuditDto>> GetAuditAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/audit?limit=100"), ct);
+        var page = await ReadAsync<JsonElement>(response, ct);
+        return page.GetProperty("items").Deserialize<List<AuditDto>>(_json) ?? [];
+    }
+
+    public async Task<string> GetStorageSummaryAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/storage/status"), ct);
+        var json = await ReadAsync<JsonElement>(response, ct);
+        var provider = json.TryGetProperty("provider", out var p) ? p.GetString() : "unknown";
+        var connected = json.TryGetProperty("connected", out var c) ? c.ToString() : "n/a";
+        var writable = json.TryGetProperty("writable", out var w) ? w.ToString() : "n/a";
+        return $"Provider: {provider} · Connected: {connected} · Writable: {writable}";
+    }
+
+    public async Task<string> GetBackupSummaryAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/backups/status"), ct);
+        var json = await ReadAsync<JsonElement>(response, ct);
+        var count = json.GetProperty("local").GetProperty("archive_count").ToString();
+        var scheduler = json.TryGetProperty("scheduler", out var s) ? s : default;
+        if (scheduler.ValueKind == JsonValueKind.Object)
+        {
+            var overdue = scheduler.TryGetProperty("overdue", out var o) && o.GetBoolean();
+            var last = scheduler.TryGetProperty("last_success_at", out var l) ? l.ToString() : "never";
+            var failures = scheduler.TryGetProperty("consecutive_failures", out var f) ? f.ToString() : "0";
+            return $"Archives: {count} · Last success: {last} · Failures: {failures} · {(overdue ? "OVERDUE" : "On schedule")}";
+        }
+        return $"Archives: {count}";
+    }
+
+    public async Task PublishAsync(string channelId, string buildId, bool allowNonIncreasing, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/publish"))
+        { Content = JsonContent.Create(new { build_id = buildId, allow_non_increasing_version = allowNonIncreasing }, options: _json) };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<JsonElement>(response, ct);
+    }
+
+    public async Task RollbackAsync(string channelId, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollback"));
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<JsonElement>(response, ct);
+    }
+
+    public async Task UploadApkAsync(string variant, string filePath, CancellationToken ct = default)
+    {
+        using var form = new MultipartFormDataContent();
+        await using var stream = File.OpenRead(filePath);
+        using var file = new StreamContent(stream);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.android.package-archive");
+        form.Add(new StringContent(variant), "variant");
+        form.Add(file, "file", Path.GetFileName(filePath));
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("api/v1/builds")) { Content = form };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<BuildDto>(response, ct);
+    }
+
+    private sealed class LoginResponse
+    {
+        public string Id { get; set; } = "";
+        public string Username { get; set; } = "";
+        public string Role { get; set; } = "";
+        public string CsrfToken { get; set; } = "";
+        public bool MfaEnabled { get; set; }
+    }
+    public void Dispose() => _http.Dispose();
+}
