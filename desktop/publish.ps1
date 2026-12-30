@@ -23,4 +23,11 @@ if (-not (Test-Path $exe)) {
     throw "Publish completed but the expected executable was not found: $exe"
 }
 
+if ($env:YAGODKA_CODESIGN_PFX_BASE64 -and $env:YAGODKA_CODESIGN_PFX_PASSWORD) {
+    & (Join-Path $PSScriptRoot "sign-artifacts.ps1") -Path $exe
+    if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
+} else {
+    Write-Warning "Code signing is not configured; the EXE will remain unsigned."
+}
+
 Write-Host "YAGODKA OTA Desktop is ready: $exe" -ForegroundColor Green
