@@ -37,6 +37,9 @@ internal static class UpdateManifestSecurity
             throw new InvalidOperationException("At least one explicit update download host must be allowlisted.");
         if (string.IsNullOrWhiteSpace(detachedSignatureBase64))
             throw new CryptographicException("The update manifest signature is missing.");
+        // A 2048-bit RSA signature is 256 bytes; keep a strict upper bound before decoding.
+        if (detachedSignatureBase64.Length > 24 * 1024)
+            throw new CryptographicException("The update manifest signature is too large.");
         if (currentVersion is null)
             throw new ArgumentNullException(nameof(currentVersion));
 
@@ -84,6 +87,7 @@ internal static class UpdateManifestSecurity
             downloadUri.Scheme != Uri.UriSchemeHttps ||
             downloadUri.Port != 443 ||
             !string.IsNullOrEmpty(downloadUri.UserInfo) ||
+            !string.IsNullOrEmpty(downloadUri.Fragment) ||
             !allowedDownloadHosts.Any(host => string.Equals(host, downloadUri.IdnHost, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The update download URL is not HTTPS or its host is not allowlisted.");
 
