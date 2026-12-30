@@ -208,3 +208,30 @@ docker compose exec backup python -m app.backup_cli --restore /var/lib/yagodka-o
 The restore command intentionally stops at a verified dry-run. A destructive database restore must be performed as a controlled maintenance operation: stop API and backup writers, preserve a pre-restore database snapshot, verify the selected archive, restore PostgreSQL with the matching `pg_restore` version, and restore the corresponding APK storage snapshot before bringing the API back. For local APK storage, preserve the complete `apk_storage` volume together with the database archive. For S3, take a versioned or independently replicated snapshot of the configured artifact prefix. Do not restore only the database while its referenced APK objects are missing. After restoration, run the backup verifier and the release-readiness checks before reopening publishing and rollout controls.
 
 The archive contains the PostgreSQL dump and APKs, but not deployment secrets, TLS keys, Ed25519 manifest private keys or the TOTP encryption key. Back up those secrets separately in a secret manager. The backup service uses the same database and artifact-storage credentials as the API and has read-only access to the local APK volume.
+
+
+### Off-site backup replication and monitoring
+
+For disaster recovery beyond the Docker host, configure a **separate private S3-compatible backup bucket**. Use dedicated credentials with access only to the backup bucket/prefix; do not reuse the artifact bucket credentials if separate credentials can be issued. Set `OTA_BACKUP_S3_BUCKET`, `OTA_BACKUP_S3_REGION`, optional `OTA_BACKUP_S3_ENDPOINT_URL`, `OTA_BACKUP_S3_ACCESS_KEY_ID`, `OTA_BACKUP_S3_SECRET_ACCESS_KEY` and `OTA_BACKUP_S3_PREFIX` in the protected deployment environment. Enable bucket versioning and server-side encryption, block public access, and use lifecycle policies that are at least as long as the required recovery window.
+
+The backup worker verifies a local archive before uploading it. It then checks the remote object's size and stored SHA-256 metadata. If the remote key already exists, it is accepted only when its size and checksum metadata match; otherwise the operation fails closed. Remote replication failure does not delete the local archive and prevents the scheduler from applying retention cleanup during that failed cycle.
+
+Manual remote replication:
+
+```bash
+docker compose exec backup python -m app.backup_cli --replicate /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
+```
+
+The authenticated dashboard endpoint `GET /api/v1/backups/status` reports local archive count, latest archive metadata, remote-vault connectivity and whether the latest local archive is present remotely. The Storage workspace displays these values. A connected bucket alone is not a successful backup; the latest-copy indicator must report **Present**.
+
+#### Disaster recovery sequence
+
+1. Provision a replacement host and install the same or compatible PostgreSQL major version and the same YAGODKA OTA release.
+2. Recover the deployment secrets separately, including PostgreSQL credentials, `OTA_TOTP_ENCRYPTION_KEY`, manifest signing private key and S3 credentials. Never expect these secrets to be inside the archive.
+3. Retrieve the selected archive from the remote vault to a protected local path. Verify it with `python -m app.backup_cli --verify <archive>` before any restore operation.
+4. Stop API and backup workers so no writes occur during recovery. Preserve a pre-restore snapshot of any target database and storage.
+5. Restore the exact artifact objects referenced by the archive manifest to their original provider/key locations. For local storage, restore the corresponding APK volume snapshot; for S3, restore the matching immutable object keys from the separately versioned/replicated artifact bucket. Do not change database registry pointers to a different provider without a separately planned migration.
+6. Restore PostgreSQL using `pg_restore` for a PostgreSQL archive (or the SQLite snapshot procedure when the manifest says SQLite). Use a maintenance database and review ownership/schema implications before replacing production data.
+7. Verify every restored artifact against the manifest SHA-256 and size, then start the API and run release-readiness checks before re-enabling publishing or rollout operations.
+
+The current restore CLI is deliberately a **verified dry-run and guardrail**, not an unattended database replacement tool. The sequence above requires an operator to coordinate the database and artifact restore together; restoring the database alone can leave published channels pointing at missing APKs. Remote backup replication is optional until the separate vault is configured.
