@@ -93,6 +93,7 @@ public partial class MainWindow : Window
         _admins.Clear(); foreach (var item in admins) _admins.Add(item);
         _backupArchives.Clear(); foreach (var item in backupArchives) _backupArchives.Add(item);
         AdminsNavButton.Visibility = _api.Identity?.Role == "owner" ? Visibility.Visible : Visibility.Collapsed;
+        VerifyBackupButton.Visibility = _api.Identity?.Role == "viewer" ? Visibility.Collapsed : Visibility.Visible;
         var selectedChannelId = (RolloutChannelCombo.SelectedItem as ChannelDto)?.Id;
         RolloutChannelCombo.ItemsSource = _channels;
         GitHubChannelCombo.ItemsSource = _channels;
@@ -295,6 +296,8 @@ public partial class MainWindow : Window
     private async void VerifyBackup_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         if (_api is null) return;
+        if (_api.Identity?.Role == "viewer")
+            throw new InvalidOperationException("Viewer accounts can list backup archives but cannot verify them.");
         if (BackupsGrid.SelectedItem is not BackupArchiveDto archive)
             throw new InvalidOperationException("Select a backup archive first.");
         if (MessageBox.Show(this, $"Verify archive {archive.Filename}? This reads the archive and checks its database/APK inventory and SHA-256 values.", "Verify backup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
