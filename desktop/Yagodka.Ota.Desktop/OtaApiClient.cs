@@ -127,6 +127,21 @@ public sealed class OtaApiClient : IDisposable
         await ReadAsync<JsonElement>(response, ct);
     }
 
+
+    public async Task DownloadArtifactAsync(string buildId, string destinationPath, CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url($"api/v1/artifacts/{Uri.EscapeDataString(buildId)}/download"), HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            await ReadAsync<JsonElement>(response, ct);
+            return;
+        }
+        await using var source = await response.Content.ReadAsStreamAsync(ct);
+        await using var destination = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true);
+        await source.CopyToAsync(destination, 1024 * 1024, ct);
+        await destination.FlushAsync(ct);
+    }
+
     public async Task UploadApkAsync(string variant, string filePath, CancellationToken ct = default)
     {
         using var form = new MultipartFormDataContent();
