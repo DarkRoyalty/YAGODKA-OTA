@@ -20,7 +20,7 @@ internal static class DesktopSettings
                 using var document = JsonDocument.Parse(File.ReadAllText(SettingsPath));
                 if (document.RootElement.TryGetProperty("apiAddress", out var value) &&
                     Uri.TryCreate(value.GetString(), UriKind.Absolute, out var uri) &&
-                    uri.Scheme is "https" or "http")
+                    (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
                     return uri.ToString();
             }
         }
