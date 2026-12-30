@@ -133,6 +133,82 @@ public sealed class OtaApiClient : IDisposable
         await ReadAsync<BuildDto>(response, ct);
     }
 
+
+    public async Task<List<GitHubAssetDto>> GetGitHubAssetsAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/integrations/github/releases?limit=50"), ct);
+        var root = await ReadAsync<JsonElement>(response, ct);
+        GitHubRepository = root.TryGetProperty("repository", out var repository) ? repository.GetString() ?? "—" : "—";
+        var assets = new List<GitHubAssetDto>();
+        foreach (var release in root.GetProperty("items").EnumerateArray())
+        {
+            var releaseName = release.TryGetProperty("name", out var rn) ? rn.ToString() : "";
+            var tag = release.TryGetProperty("tag_name", out var tg) ? tg.ToString() : "";
+            var published = release.TryGetProperty("published_at", out var pub) ? pub.ToString() : "";
+            if (!release.TryGetProperty("assets", out var releaseAssets)) continue;
+            foreach (var asset in releaseAssets.EnumerateArray())
+            {
+                var name = asset.TryGetProperty("name", out var an) ? an.ToString() : "";
+                if (!name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) continue;
+                assets.Add(new GitHubAssetDto(
+                    asset.GetProperty("id").GetInt64(), releaseName, tag, name,
+                    asset.TryGetProperty("size_bytes", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : 0,
+                    published));
+            }
+        }
+        return assets;
+    }
+
+    public string GitHubRepository { get; private set; } = "—";
+
+    public async Task ImportGitHubAssetAsync(long assetId, string variant, string? channelId, CancellationToken ct = default)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(assetId.ToString(System.Globalization.CultureInfo.InvariantCulture)), "asset_id");
+        form.Add(new StringContent(variant), "variant");
+        if (!string.IsNullOrWhiteSpace(channelId)) form.Add(new StringContent(channelId), "channel_id");
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url("api/v1/integrations/github/import")) { Content = form };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<BuildDto>(response, ct);
+    }
+
+    public async Task<JsonElement> GetRolloutAsync(string channelId, CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout"), ct);
+        return await ReadAsync<JsonElement>(response, ct);
+    }
+
+    public async Task<JsonElement> GetRolloutMetricsAsync(string channelId, CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/metrics"), ct);
+        return await ReadAsync<JsonElement>(response, ct);
+    }
+
+    public async Task<JsonElement> StartRolloutAsync(string channelId, string buildId, CancellationToken ct = default) =>
+        await PostJsonAsync($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/start", new { build_id = buildId }, ct);
+
+    public async Task<JsonElement> AdvanceRolloutAsync(string channelId, CancellationToken ct = default) =>
+        await PostJsonAsync($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/advance", new { }, ct);
+
+    public async Task<JsonElement> PauseRolloutAsync(string channelId, CancellationToken ct = default) =>
+        await PostJsonAsync($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/pause", new { }, ct);
+
+    public async Task<JsonElement> ResumeRolloutAsync(string channelId, CancellationToken ct = default) =>
+        await PostJsonAsync($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/resume", new { }, ct);
+
+    public async Task<JsonElement> RollbackRolloutAsync(string channelId, CancellationToken ct = default) =>
+        await PostJsonAsync($"api/v1/channels/{Uri.EscapeDataString(channelId)}/rollout/rollback", new { }, ct);
+
+    private async Task<JsonElement> PostJsonAsync(string path, object payload, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url(path))
+        { Content = JsonContent.Create(payload, options: _json) };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        return await ReadAsync<JsonElement>(response, ct);
+    }
+
     private sealed class LoginResponse
     {
         [System.Text.Json.Serialization.JsonPropertyName("id")] public string Id { get; set; } = "";
