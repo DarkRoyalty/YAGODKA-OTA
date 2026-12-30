@@ -4,14 +4,17 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 
 ## Current implementation
 
-- FastAPI backend and a native Windows desktop administration client (.NET 10 / WPF). The previous React dashboard is retained temporarily during the desktop transition, but the desktop app is the primary operator interface.
+- FastAPI backend and native Windows administration application (.NET 10 / WPF). The legacy React dashboard remains temporarily during the transition; the desktop app is the primary operator interface.
 - PostgreSQL persistence with SQLAlchemy and Alembic migrations.
 - Four seeded release channels: stable/beta × akane/vk-stock.
-- APK registry endpoints with filtering and pagination.
-- Authenticated, filterable and paginated audit history API and dashboard activity views.
-- Private local or S3-compatible artifact storage and authenticated APK import with Argon2id-backed admin sessions, CSRF protection and per-variant signing-certificate allowlists.
-- APK archive/manifest inspection, version metadata extraction, SHA-256 calculation, Android `apksigner verify` cryptographic verification and trusted per-variant package/certificate allowlists.
-- CI checks backend migrations/tests, frontend production build and the API Docker image.\n- Ed25519-signed per-channel update manifests and immutable APK download endpoints.
+- Immutable APK registry, server-side APK inspection, Android `apksigner` verification, package ID and trusted signing-certificate checks.
+- Argon2id administrator authentication, HttpOnly sessions, CSRF protection, RBAC, TOTP MFA and audit history.
+- Private local or S3-compatible artifact storage, GitHub Releases import and verified APK download.
+- Release readiness checks, audited publication/rollback and staged rollout with telemetry and automatic pause thresholds.
+- Ed25519-signed per-channel update manifests.
+- Backup scheduler, local/remote backup replication, strict archive verification and disaster-recovery CLI.
+- Native desktop workspaces for overview, APK registry, GitHub Releases, release channels, rollout, administrators, MFA, audit history, storage and backup archive verification.
+- GitHub Actions workflow for self-contained Windows x64 EXE publishing. See [desktop/README.md](desktop/README.md).
 
 APK import requires an authenticated `owner` or `admin` session and a valid CSRF token. Uploading an APK only registers an immutable artifact; it does not publish to a channel.
 
