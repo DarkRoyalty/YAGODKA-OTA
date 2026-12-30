@@ -99,15 +99,24 @@ public partial class MainWindow : Window
         HistoryPage.Visibility = page == "History & Audit" ? Visibility.Visible : Visibility.Collapsed;
         GitHubPage.Visibility = page == "GitHub Releases" ? Visibility.Visible : Visibility.Collapsed;
         AdminsPage.Visibility = page == "Administrators" ? Visibility.Visible : Visibility.Collapsed;
+        MfaPage.Visibility = page == "Security & MFA" ? Visibility.Visible : Visibility.Collapsed;
         RolloutPage.Visibility = page == "Rollout Manager" ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = page == "Storage & Backups" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
-        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
+        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "Security & MFA" => "Protect this administrator account with an authenticator app", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
     }
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowPage("Overview");
     private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("APK Registry");
     private void Channels_Click(object sender, RoutedEventArgs e) => ShowPage("Release Channels");
     private void History_Click(object sender, RoutedEventArgs e) => ShowPage("History & Audit");
+    private void Mfa_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage("Security & MFA");
+        MfaStatusLabel.Text = $"MFA status: {(_api?.Identity?.MfaEnabled == true ? "enabled" : "not enabled")}";
+        MfaSecretLabel.Text = "—";
+        MfaUriLabel.Text = "—";
+        MfaCodeBox.Clear();
+    }
     private void GitHub_Click(object sender, RoutedEventArgs e) => ShowPage("GitHub Releases");
     private async void Admins_Click(object sender, RoutedEventArgs e)
     {
