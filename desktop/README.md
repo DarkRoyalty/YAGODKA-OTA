@@ -20,6 +20,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Self-service MFA enrollment and disable.
 - Audit history, storage status, backup scheduler status, backup archive listing and integrity verification.
 - Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
+- Connection diagnostics against the existing public `/api/v1/meta` endpoint, including API version, server clock and measured response time.
 
 Database restore and destructive recovery operations remain server-side CLI workflows. The desktop client does not expose a remote shell or embed server filesystem paths.
 
@@ -74,4 +75,4 @@ The script publishes the self-contained EXE and compiles `desktop\installer\YAGO
 
 Production distribution should use an organization-controlled code-signing certificate. The signing script accepts a PFX supplied through process environment variables; it writes the PFX to a uniquely named temporary file, removes it in a `finally` block, signs with SHA-256 and an RFC 3161 timestamp, then verifies the signature.
 
-Set `YAGODKA_CODESIGN_PFX_BASE64` to the base64-encoded PFX and `YAGODKA_CODESIGN_PFX_PASSWORD` to its password in the build environment. Do not commit the certificate, password, or base64 value to the repository. Without both variables, builds remain unsigned and the scripts print a warning. A signed update mechanism is deliberately not enabled until a trusted publisher certificate and update manifest distribution policy are established.
+Set `YAGODKA_CODESIGN_PFX_BASE64` to the base64-encoded PFX and `YAGODKA_CODESIGN_PFX_PASSWORD` to its password in the build environment. Do not commit the certificate, password, or base64 value to the repository. Without both variables, builds remain unsigned and the scripts print a warning. A signed update mechanism is deliberately not enabled until a trusted publisher certificate thumbprint is pinned in the desktop application and the update manifest distribution policy is established. The Settings diagnostics check API reachability only; it is not a database or backup integrity health check. Do not treat a successful metadata response as proof that every backend dependency is healthy.
