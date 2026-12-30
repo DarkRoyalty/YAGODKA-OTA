@@ -1,6 +1,6 @@
 # YAGODKA OTA Desktop
 
-Native Windows administration client for the YAGODKA OTA control plane.
+Native Windows administration client for the YAGODKA OTA control plane. This is the primary operator interface; the legacy browser dashboard remains in the repository during migration.
 
 ## Stack
 
@@ -29,4 +29,6 @@ dotnet publish .\desktop\Yagodka.Ota.Desktop\Yagodka.Ota.Desktop.csproj -c Relea
 
 Output: `desktop\Yagodka.Ota.Desktop\bin\Release\net10.0-windows\win-x64\publish\YAGODKA OTA.exe`
 
-The desktop client never embeds database credentials, GitHub tokens, S3 keys, APK signing keys or manifest private keys. Those remain on the server.
+The desktop client currently covers administrator sign-in, MFA code entry, overview, APK listing/import, release channel publication/rollback, audit history and storage/backup health. Release readiness is checked by the server before publication; downgrade and same-version publication require an explicit second-level confirmation flag.
+
+The desktop client never embeds database credentials, GitHub tokens, S3 keys, APK signing keys or manifest private keys. Those remain on the server. Password and TOTP are not persisted. The API session is held in an in-memory cookie container and is revoked on sign-out.
