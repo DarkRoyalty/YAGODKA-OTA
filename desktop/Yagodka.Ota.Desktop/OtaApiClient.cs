@@ -40,19 +40,38 @@ public sealed class OtaApiClient : IDisposable
 
     private string Url(string path) => path.TrimStart('/');
 
+    private const int MaximumJsonResponseBytes = 8 * 1024 * 1024;
+
     private async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct = default)
     {
-        var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
-            // Do not surface arbitrary server response bodies in the desktop UI:
-            // validation details can accidentally contain credentials or submitted values.
+            // Do not read or surface arbitrary error bodies: they may contain credentials,
+            // submitted values, or unexpectedly large payloads.
             throw new HttpRequestException(
                 $"API request failed with HTTP {(int)response.StatusCode} ({response.StatusCode}).",
                 null,
                 response.StatusCode);
         }
-        return JsonSerializer.Deserialize<T>(body, _json) ?? throw new InvalidDataException("The API returned an empty response.");
+
+        if (response.Content.Headers.ContentLength is > MaximumJsonResponseBytes)
+            throw new InvalidDataException("The API response exceeds the permitted JSON size.");
+
+        await using var source = await response.Content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[32 * 1024];
+        int read;
+        while ((read = await source.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > MaximumJsonResponseBytes)
+                throw new InvalidDataException("The API response exceeds the permitted JSON size.");
+            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+        }
+
+        if (buffer.Length == 0)
+            throw new InvalidDataException("The API returned an empty response.");
+        return JsonSerializer.Deserialize<T>(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length)), _json)
+            ?? throw new InvalidDataException("The API returned an empty response.");
     }
 
     public async Task<AdminIdentity> LoginAsync(string username, string password, string? totp, CancellationToken ct = default)
