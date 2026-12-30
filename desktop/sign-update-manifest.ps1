@@ -41,7 +41,7 @@ try {
         if ($now -lt $certificate.NotBefore.ToUniversalTime() -or $now -gt $certificate.NotAfter.ToUniversalTime()) {
             throw "The manifest-signing certificate is outside its validity period."
         }
-        $rsa = $certificate.GetRSAPrivateKey()
+        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
         if ($null -eq $rsa) {
             throw "The manifest-signing certificate does not contain an RSA private key."
         }
