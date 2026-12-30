@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Yagodka.Ota.Desktop;
@@ -128,7 +129,7 @@ public sealed class OtaApiClient : IDisposable
     }
 
 
-    public async Task DownloadArtifactAsync(string buildId, string destinationPath, CancellationToken ct = default)
+    public async Task DownloadArtifactAsync(string buildId, string destinationPath, string expectedSha256, long expectedSize, CancellationToken ct = default)
     {
         using var response = await _http.GetAsync(Url($"api/v1/artifacts/{Uri.EscapeDataString(buildId)}/download"), HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
@@ -137,11 +138,23 @@ public sealed class OtaApiClient : IDisposable
         try
         {
             await using var source = await response.Content.ReadAsStreamAsync(ct);
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long total = 0;
             await using (var destination = new FileStream(partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, useAsync: true))
             {
-                await source.CopyToAsync(destination, 1024 * 1024, ct);
+                var buffer = new byte[1024 * 1024];
+                int read;
+                while ((read = await source.ReadAsync(buffer, ct)) > 0)
+                {
+                    total += read;
+                    digest.AppendData(buffer, 0, read);
+                    await destination.WriteAsync(buffer.AsMemory(0, read), ct);
+                }
                 await destination.FlushAsync(ct);
             }
+            var actualSha256 = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+            if (total != expectedSize || !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Downloaded APK failed its registry size or SHA-256 verification.");
             File.Move(partialPath, destinationPath, overwrite: true);
         }
         catch
