@@ -234,4 +234,26 @@ The authenticated dashboard endpoint `GET /api/v1/backups/status` reports local 
 6. Restore PostgreSQL using `pg_restore` for a PostgreSQL archive (or the SQLite snapshot procedure when the manifest says SQLite). Use a maintenance database and review ownership/schema implications before replacing production data.
 7. Verify every restored artifact against the manifest SHA-256 and size, then start the API and run release-readiness checks before re-enabling publishing or rollout operations.
 
-The current restore CLI is deliberately a **verified dry-run and guardrail**, not an unattended database replacement tool. The sequence above requires an operator to coordinate the database and artifact restore together; restoring the database alone can leave published channels pointing at missing APKs. Remote backup replication is optional until the separate vault is configured.
+The restore CLI defaults to a verified **dry-run**. Its apply path requires both `--apply --confirm-restore` and the explicit `OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT` environment acknowledgement. It restores missing immutable APK objects first, refuses conflicting existing objects, creates a fresh pre-restore safety backup, and only then invokes `pg_restore`. It supports PostgreSQL-format archives; SQLite archives remain verification-only. Stop API writes and the scheduled worker before applying. This is a controlled operator procedure, not an unattended failover system. Restoring database state without its corresponding APK objects can leave channels pointing at unavailable artifacts.
+
+
+Remote recovery commands:
+
+```bash
+# Download a named archive from the private remote vault and verify it
+docker compose run --rm backup python -m app.backup_cli --download-remote yagodka-ota-YYYYMMDDTHHMMSSZ.tar --destination /var/lib/yagodka-ota/backups/recovery.tar
+
+# Preview the complete archive; no changes are made
+docker compose run --rm backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/recovery.tar
+
+# Stop all writers before applying a restore
+docker compose stop api backup
+
+# Explicitly acknowledge database replacement and restore APKs + PostgreSQL
+docker compose run --rm -e OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/recovery.tar --apply --confirm-restore
+
+# Start the API and scheduled worker again
+docker compose up -d api backup
+```
+
+The restore process creates a pre-restore backup before replacing PostgreSQL. If a separate remote vault is configured, keep the backup worker's S3 credentials scoped to the backup bucket and the artifact storage credentials scoped to the artifact bucket. The backup status endpoint and Storage dashboard show whether the newest local archive has a matching remote object.
