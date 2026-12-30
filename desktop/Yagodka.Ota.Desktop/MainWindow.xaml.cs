@@ -208,8 +208,8 @@ public partial class MainWindow : Window
             ? $"Server clock: {parsedServerTime.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"
             : "Server clock: unavailable";
 
-        DiagnosticsResult.Text = $"API reachable · {service} · API {version} · Environment: {environment}\\n"
-            + $"Endpoint: {_api.BaseUri.GetLeftPart(UriPartial.Authority)}\\n"
+        DiagnosticsResult.Text = $"API reachable · {service} · API {version} · Environment: {environment}\n"
+            + $"Endpoint: {_api.BaseUri.GetLeftPart(UriPartial.Authority)}\n"
             + $"Response time: {started.Elapsed.TotalMilliseconds:F0} ms · {timeStatus}";
         SetStatus($"API diagnostics completed in {started.Elapsed.TotalMilliseconds:F0} ms");
     });
@@ -353,7 +353,7 @@ public partial class MainWindow : Window
         if (AdminsGrid.SelectedItem is not AdminDto admin) throw new InvalidOperationException("Select an administrator.");
         var role = (AdminRoleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? admin.Role;
         if (role == admin.Role) return;
-        var selfWarning = admin.Username == _api.Identity.Username ? "\\nYou are changing your own account role." : "";
+        var selfWarning = admin.Username == _api.Identity.Username ? "\nYou are changing your own account role." : "";
         if (MessageBox.Show(this, $"Change {admin.Username} role from {admin.Role} to {role}?{selfWarning}", "Confirm role change", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await _api.UpdateAdminAsync(admin.Id, role, admin.Disabled);
         await RefreshDataAsync();
@@ -389,7 +389,7 @@ public partial class MainWindow : Window
         var channelId = GitHubChannelCombo.SelectedValue as string;
         if (channelId is not null && _channels.FirstOrDefault(c => c.Id == channelId)?.Variant != variant)
             throw new InvalidOperationException("The selected channel does not match the APK variant.");
-        if (MessageBox.Show(this, $"Import {asset.Name} from {asset.Tag}?\\nThe server will verify package ID and signing certificate. This does not publish the APK.", "Confirm GitHub import", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, $"Import {asset.Name} from {asset.Tag}?\nThe server will verify package ID and signing certificate. This does not publish the APK.", "Confirm GitHub import", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await _api!.ImportGitHubAssetAsync(asset.AssetId, variant, channelId);
         await RefreshDataAsync();
         MessageBox.Show(this, "APK imported and verified. Publication remains a separate action.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
