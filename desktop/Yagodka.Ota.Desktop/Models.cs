@@ -37,3 +37,13 @@ public sealed record AuditPage(List<AuditDto> Items, int Total);
 public sealed record DashboardSnapshot(List<ChannelDto> Channels, List<BuildDto> Builds, List<AuditDto> Audit, string StorageSummary, string BackupSummary);
 
 public sealed record GitHubAssetDto(long AssetId, string ReleaseName, string Tag, string Name, long SizeBytes, string PublishedAt);
+
+public sealed class AdminDto
+{
+    [System.Text.Json.Serialization.JsonPropertyName("id")] public string Id { get; set; } = "";
+    [System.Text.Json.Serialization.JsonPropertyName("username")] public string Username { get; set; } = "";
+    [System.Text.Json.Serialization.JsonPropertyName("role")] public string Role { get; set; } = "";
+    [System.Text.Json.Serialization.JsonPropertyName("disabled")] public bool Disabled { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("created_at")] public DateTimeOffset CreatedAt { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("last_login_at")] public DateTimeOffset? LastLoginAt { get; set; }
+}
