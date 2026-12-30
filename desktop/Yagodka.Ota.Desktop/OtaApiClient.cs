@@ -35,9 +35,9 @@ public sealed class OtaApiClient : IDisposable
 
         var safe = System.Text.RegularExpressions.Regex.Replace(
             value,
-            @"(?i)(access[_-]?token|refresh[_-]?token|csrf[_-]?token|password|secret|authorization|cookie|totp[_-]?code)(\\s*[=:]\\s*|\\s+)[^,;\\s\\\"]+",
+            @"(?i)(access[_-]?token|refresh[_-]?token|csrf[_-]?token|password|secret|authorization|cookie|totp[_-]?code)(\s*[=:]\s*|\s+)[^\s,;]+",
             "$1=[redacted]");
-        safe = System.Text.RegularExpressions.Regex.Replace(safe, @"[\\r\\n\\t]+", " ").Trim();
+        safe = System.Text.RegularExpressions.Regex.Replace(safe, @"[\r\n\t]+", " ").Trim();
         return safe.Length <= 400 ? safe : safe[..400] + "…";
     }
 
