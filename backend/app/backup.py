@@ -33,7 +33,7 @@ def _sha_file(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def _database_dump(destination: Path) -> dict:
+def _database_dump(destination: Path, snapshot_id: str | None = None) -> dict:
     parsed = urlparse(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1))
     if parsed.scheme.startswith("postgres"):
         env = os.environ.copy()
@@ -46,6 +46,7 @@ def _database_dump(destination: Path) -> dict:
             "--port", str(parsed.port or 5432),
             "--username", unquote(parsed.username or ""),
             "--dbname", (parsed.path or "/").lstrip("/"),
+            *(["--snapshot", snapshot_id] if snapshot_id else []),
             "--file", str(destination),
         ]
         subprocess.run(command, env=env, check=True, stdout=subprocess.DEVNULL)
@@ -76,20 +77,41 @@ def create_backup() -> Path:
     with tempfile.TemporaryDirectory(prefix="ota-backup-") as temp_name:
         temp = Path(temp_name)
         db_path = temp / "database.dump"
-        db_info = _database_dump(db_path)
-        db_hash, db_size = _sha_file(db_path)
         artifact_entries = []
-        with SessionLocal() as session:
-            builds = session.scalars(select(Build).order_by(Build.created_at, Build.id)).all()
-            snapshot = [
-                {
-                    "id": b.id, "version_name": b.version_name, "version_code": b.version_code,
-                    "variant": b.variant, "package_id": b.package_id, "file_name": b.file_name,
-                    "storage_key": b.storage_key, "size_bytes": b.size_bytes, "sha256": b.sha256,
-                    "signing_certificate_sha256": b.signing_certificate_sha256,
-                    "created_at": b.created_at.isoformat(),
-                } for b in builds
-            ]
+        snapshot = []
+        if DATABASE_URL.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+            # Export one MVCC snapshot and use it for both pg_dump and the registry read.
+            # The transaction remains open until pg_dump has finished importing the snapshot.
+            from sqlalchemy import text
+            with SessionLocal() as session:
+                connection = session.connection()
+                connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                snapshot_id = connection.execute(text("SELECT pg_export_snapshot()")).scalar_one()
+                db_info = _database_dump(db_path, snapshot_id=snapshot_id)
+                builds = session.scalars(select(Build).order_by(Build.created_at, Build.id)).all()
+                snapshot = [
+                    {
+                        "id": b.id, "version_name": b.version_name, "version_code": b.version_code,
+                        "variant": b.variant, "package_id": b.package_id, "file_name": b.file_name,
+                        "storage_key": b.storage_key, "size_bytes": b.size_bytes, "sha256": b.sha256,
+                        "signing_certificate_sha256": b.signing_certificate_sha256,
+                        "created_at": b.created_at.isoformat(),
+                    } for b in builds
+                ]
+        else:
+            db_info = _database_dump(db_path)
+            with SessionLocal() as session:
+                builds = session.scalars(select(Build).order_by(Build.created_at, Build.id)).all()
+                snapshot = [
+                    {
+                        "id": b.id, "version_name": b.version_name, "version_code": b.version_code,
+                        "variant": b.variant, "package_id": b.package_id, "file_name": b.file_name,
+                        "storage_key": b.storage_key, "size_bytes": b.size_bytes, "sha256": b.sha256,
+                        "signing_certificate_sha256": b.signing_certificate_sha256,
+                        "created_at": b.created_at.isoformat(),
+                    } for b in builds
+                ]
+        db_hash, db_size = _sha_file(db_path)
         artifacts_dir = temp / "artifacts"
         artifacts_dir.mkdir()
         for build in snapshot:
@@ -282,7 +304,11 @@ def backup_status() -> dict:
                 key = f"{prefix}/{latest['file_name']}" if prefix else latest["file_name"]
                 try:
                     head = client.head_object(Bucket=bucket, Key=key)
-                    remote["latest_present"] = int(head.get("ContentLength", -1)) == latest["size_bytes"]
+                    local_hash, local_size = _sha_file(BACKUP_DIR / latest["file_name"])
+                    remote["latest_present"] = (
+                        int(head.get("ContentLength", -1)) == local_size
+                        and head.get("Metadata", {}).get("sha256") == local_hash
+                    )
                 except Exception:
                     remote["latest_present"] = False
         except Exception:
