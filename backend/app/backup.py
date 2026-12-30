@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -137,34 +138,82 @@ def create_backup() -> Path:
     return final_path
 
 
+def _validated_manifest(archive: tarfile.TarFile) -> tuple[dict, dict[str, tarfile.TarInfo]]:
+    members = archive.getmembers()
+    by_name = {}
+    for member in members:
+        name = member.name
+        if name in by_name or member.issym() or member.islnk() or not member.isfile() or name.startswith("/") or "\\\\" in name or ".." in Path(name).parts:
+            raise RuntimeError("Unsafe, non-regular or duplicate archive entry")
+        by_name[name] = member
+    manifest_member = by_name.get("manifest.json")
+    if manifest_member is None or manifest_member.size > 32 * 1024 * 1024:
+        raise RuntimeError("Backup manifest is missing or too large")
+    stream = archive.extractfile(manifest_member)
+    if stream is None:
+        raise RuntimeError("Cannot read backup manifest")
+    manifest = json.load(stream)
+    if not isinstance(manifest, dict) or manifest.get("format") != "yagodka-ota-backup-v1":
+        raise RuntimeError("Unsupported backup format")
+    database = manifest.get("database")
+    artifacts = manifest.get("artifacts")
+    registry = manifest.get("build_registry")
+    if not isinstance(database, dict) or not isinstance(artifacts, list) or not isinstance(registry, list):
+        raise RuntimeError("Backup manifest structure is invalid")
+    if database.get("path") != "database.dump" or database.get("engine") not in {"postgresql", "sqlite"}:
+        raise RuntimeError("Backup database descriptor is invalid")
+    if not isinstance(manifest.get("build_count"), int) or manifest["build_count"] != len(registry) or len(artifacts) != len(registry):
+        raise RuntimeError("Backup registry and artifact counts do not match")
+    registry_by_id = {}
+    for item in registry:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] in registry_by_id:
+            raise RuntimeError("Backup registry contains an invalid or duplicate build ID")
+        registry_by_id[item["id"]] = item
+    expected = {"manifest.json", "database.dump"}
+    seen_ids = set()
+    for entry in artifacts:
+        if not isinstance(entry, dict):
+            raise RuntimeError("Backup artifact descriptor is invalid")
+        build_id = entry.get("build_id")
+        item = registry_by_id.get(build_id)
+        expected_path = f"artifacts/{build_id}.apk" if isinstance(build_id, str) else ""
+        if item is None or build_id in seen_ids or entry.get("path") != expected_path:
+            raise RuntimeError("Backup artifact does not match registry")
+        if entry.get("sha256") != item.get("sha256") or entry.get("size_bytes") != item.get("size_bytes"):
+            raise RuntimeError("Backup artifact metadata differs from registry")
+        if not isinstance(entry.get("size_bytes"), int) or entry["size_bytes"] < 0 or not isinstance(entry.get("sha256"), str) or len(entry["sha256"]) != 64:
+            raise RuntimeError("Backup artifact checksum descriptor is invalid")
+        seen_ids.add(build_id)
+        expected.add(expected_path)
+    if seen_ids != set(registry_by_id) or set(by_name) != expected:
+        raise RuntimeError("Backup archive entries do not exactly match its manifest")
+    for descriptor in [database, *artifacts]:
+        if not isinstance(descriptor.get("size_bytes"), int) or descriptor["size_bytes"] < 0 or not isinstance(descriptor.get("sha256"), str) or len(descriptor["sha256"]) != 64:
+            raise RuntimeError("Backup file checksum descriptor is invalid")
+        member = by_name.get(descriptor["path"])
+        if member is None or member.size != descriptor["size_bytes"]:
+            raise RuntimeError("Backup file size differs from its manifest")
+    return manifest, by_name
+
+
 def verify_backup(path: Path) -> dict:
     path = path.resolve()
     with tarfile.open(path, "r:") as archive:
-        members = archive.getmembers()
-        names = {m.name for m in members}
-        if len(names) != len(members) or any(m.issym() or m.islnk() or m.name.startswith("/") or ".." in Path(m.name).parts for m in members):
-            raise RuntimeError("Unsafe or duplicate archive entries")
-        if "manifest.json" not in names or "database.dump" not in names:
-            raise RuntimeError("Backup is missing required files")
-        manifest_stream = archive.extractfile("manifest.json")
-        manifest = json.load(manifest_stream)
-        if manifest.get("format") != "yagodka-ota-backup-v1":
-            raise RuntimeError("Unsupported backup format")
+        manifest, members = _validated_manifest(archive)
         checks = []
         for entry in [{"path": "database.dump", **manifest["database"]}, *manifest["artifacts"]]:
-            stream = archive.extractfile(entry["path"])
+            stream = archive.extractfile(members[entry["path"]])
             if stream is None:
                 raise RuntimeError(f'Missing backup entry: {entry["path"]}')
             digest = hashlib.sha256()
             size = 0
-            while chunk := stream.read(CHUNK):
-                digest.update(chunk)
-                size += len(chunk)
+            with stream:
+                while chunk := stream.read(CHUNK):
+                    digest.update(chunk)
+                    size += len(chunk)
             if size != entry["size_bytes"] or digest.hexdigest() != entry["sha256"]:
                 raise RuntimeError(f'Backup checksum mismatch: {entry["path"]}')
             checks.append(entry["path"])
-        if len(manifest["artifacts"]) != manifest["build_count"]:
-            raise RuntimeError("Artifact count does not match manifest")
         return {"valid": True, "created_at": manifest["created_at"], "build_count": manifest["build_count"], "verified_files": len(checks)}
 
 
@@ -180,7 +229,7 @@ def _backup_s3_client():
         region_name=os.getenv("OTA_BACKUP_S3_REGION", "us-east-1").strip(),
         aws_access_key_id=os.getenv("OTA_BACKUP_S3_ACCESS_KEY_ID", "").strip() or None,
         aws_secret_access_key=os.getenv("OTA_BACKUP_S3_SECRET_ACCESS_KEY", "").strip() or None,
-        config=Config(retries={"max_attempts": 5, "mode": "standard"}),
+        config=Config(retries={"max_attempts": 5, "mode": "standard"}, s3={"addressing_style": "path"} if os.getenv("OTA_BACKUP_S3_FORCE_PATH_STYLE", "false").lower() in {"1", "true", "yes"} else None),
     )
     return client, bucket
 
@@ -238,7 +287,41 @@ def backup_status() -> dict:
                     remote["latest_present"] = False
         except Exception:
             remote["connected"] = False
-    return {"local": {"configured": True, "archive_count": len(archives), "latest": latest}, "remote": remote}
+    status = {}
+    status_path = BACKUP_DIR / "scheduler-status.json"
+    try:
+        if status_path.is_file():
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            if not isinstance(status, dict):
+                status = {}
+    except (OSError, ValueError):
+        status = {"state_file_error": True}
+    interval = max(3600, int(os.getenv("OTA_BACKUP_INTERVAL_SECONDS", "86400")))
+    grace = max(0, int(os.getenv("OTA_BACKUP_OVERDUE_GRACE_SECONDS", "7200")))
+    last_success = status.get("last_success_at")
+    overdue = True
+    age_seconds = None
+    if last_success:
+        try:
+            age_seconds = max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(last_success)).total_seconds())
+            overdue = age_seconds > interval + grace
+        except (TypeError, ValueError):
+            overdue = True
+    return {
+        "local": {"configured": True, "archive_count": len(archives), "latest": latest},
+        "remote": remote,
+        "scheduler": {
+            "last_attempt_at": status.get("last_attempt_at"),
+            "last_success_at": last_success,
+            "last_error": status.get("last_error"),
+            "consecutive_failures": int(status.get("consecutive_failures", 0) or 0),
+            "next_attempt_at": status.get("next_attempt_at"),
+            "overdue": overdue,
+            "age_seconds": int(age_seconds) if age_seconds is not None else None,
+            "alert_state": status.get("alert_state", "not_configured"),
+            "retention": {"mode": "generations", "daily": int(os.getenv("OTA_BACKUP_KEEP_DAILY", "7")), "weekly": int(os.getenv("OTA_BACKUP_KEEP_WEEKLY", "4")), "monthly": int(os.getenv("OTA_BACKUP_KEEP_MONTHLY", "12"))},
+        },
+    }
 
 
 
@@ -287,7 +370,7 @@ def restore_backup(path: Path) -> dict:
             entry = artifact_map.get(item["id"])
             if entry is None:
                 raise RuntimeError(f'Missing artifact manifest entry for {item["id"]}')
-            source = archive.extractfile(entry["path"])
+            source = archive.extractfile(members[entry["path"]])
             provider, key = _decode_storage_key(item["storage_key"])
             if source is None:
                 raise RuntimeError(f'Missing artifact bytes for {item["id"]}')
@@ -356,7 +439,7 @@ def restore_backup(path: Path) -> dict:
         safety_backup = create_backup()
         with tempfile.TemporaryDirectory(prefix="ota-db-restore-") as temp_name:
             dump_path = Path(temp_name) / "database.dump"
-            stream = archive.extractfile("database.dump")
+            stream = archive.extractfile(members["database.dump"])
             with dump_path.open("xb") as output:
                 shutil.copyfileobj(stream, output, CHUNK)
             parsed = urlparse(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1))
