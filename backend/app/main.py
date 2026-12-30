@@ -24,6 +24,7 @@ from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secr
 from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
+from app.backup import backup_status
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -882,6 +883,11 @@ def github_releases(
 @app.get("/api/v1/storage/status")
 def get_storage_status(_: AdminUser = Depends(current_admin)):
     return storage_status()
+
+
+@app.get("/api/v1/backups/status")
+def get_backup_status(_: AdminUser = Depends(current_admin)):
+    return backup_status()
 
 
 
