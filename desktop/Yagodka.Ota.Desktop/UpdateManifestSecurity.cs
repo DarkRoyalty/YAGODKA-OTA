@@ -52,6 +52,14 @@ internal static class UpdateManifestSecurity
         if (now < certificate.NotBefore.ToUniversalTime() || now > certificate.NotAfter.ToUniversalTime())
             throw new CryptographicException("The pinned update publisher certificate is outside its validity period.");
 
+        var keyUsage = certificate.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
+        if (keyUsage is not null && !keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
+            throw new CryptographicException("The pinned publisher certificate does not permit digital signatures.");
+        var enhancedKeyUsage = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
+        if (enhancedKeyUsage is not null &&
+            !enhancedKeyUsage.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == "1.3.6.1.5.5.7.3.3"))
+            throw new CryptographicException("The pinned publisher certificate is not valid for code signing.");
+
         byte[] signature;
         try { signature = Convert.FromBase64String(detachedSignatureBase64); }
         catch (FormatException ex) { throw new CryptographicException("The update manifest signature is malformed.", ex); }
@@ -74,6 +82,7 @@ internal static class UpdateManifestSecurity
 
         if (!Uri.TryCreate(manifest.DownloadUrl, UriKind.Absolute, out var downloadUri) ||
             downloadUri.Scheme != Uri.UriSchemeHttps ||
+            downloadUri.Port != 443 ||
             !string.IsNullOrEmpty(downloadUri.UserInfo) ||
             !allowedDownloadHosts.Any(host => string.Equals(host, downloadUri.IdnHost, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("The update download URL is not HTTPS or its host is not allowlisted.");
