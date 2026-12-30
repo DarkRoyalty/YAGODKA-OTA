@@ -4,7 +4,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, create_backup, replicate_backup, verify_backup
+from app.backup import BACKUP_DIR, create_backup, download_remote_backup, replicate_backup, restore_backup, verify_backup
 
 
 def main() -> None:
@@ -13,6 +13,8 @@ def main() -> None:
     parser.add_argument("--verify", metavar="ARCHIVE", help="verify archive contents and SHA-256")
     parser.add_argument("--list", action="store_true", help="list available backup archives")
     parser.add_argument("--replicate", metavar="ARCHIVE", help="verify and copy an archive to the remote S3 vault")
+    parser.add_argument("--download-remote", metavar="FILENAME", help="download and verify an archive from the remote S3 vault")
+    parser.add_argument("--destination", default="", help="local path for a downloaded remote archive")
     parser.add_argument("--restore", metavar="ARCHIVE", help="preview a database restore")
     parser.add_argument("--apply", action="store_true", help="perform the requested destructive restore")
     parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
@@ -35,13 +37,17 @@ def main() -> None:
             manifest = __import__("json").load(archive.extractfile("manifest.json"))
         if not args.apply:
             print(f"DRY RUN: archive valid; database engine={manifest['database']['engine']}; APKs={result['build_count']}. No data changed.")
-            print("A full restore requires --apply --confirm-restore and a separate pre-restore backup.")
+            print("To apply: stop API writes, then use --apply --confirm-restore with the explicit OTA_RESTORE_ACK environment value.")
             return
         if not args.confirm_restore:
             raise SystemExit("Refusing destructive restore without --confirm-restore")
         if os.getenv("OTA_RESTORE_ACK") != "I_UNDERSTAND_DATABASE_REPLACEMENT":
             raise SystemExit("Set OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT for the restore process")
-        raise SystemExit("Database restore is intentionally not automated by this command. Stop API writes, take a pre-restore backup, and use the documented engine-native restore procedure.")
+        print(restore_backup(archive_path))
+    elif args.download_remote:
+        if not args.destination:
+            raise SystemExit("--destination is required with --download-remote")
+        print(download_remote_backup(args.download_remote, Path(args.destination)))
     else:
         parser.print_help()
 
