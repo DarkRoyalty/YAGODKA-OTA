@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<BuildDto> _builds = [];
     private readonly ObservableCollection<AuditDto> _audit = [];
     private readonly ObservableCollection<AdminDto> _admins = [];
+    private readonly ObservableCollection<BackupArchiveDto> _backupArchives = [];
     private string _page = "Overview";
 
     public MainWindow()
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
         ChannelsGrid.ItemsSource = _channels;
         HistoryGrid.ItemsSource = _audit;
         AdminsGrid.ItemsSource = _admins;
+        BackupsGrid.ItemsSource = _backupArchives;
         ApiAddressBox.Text = DesktopSettings.LoadApiAddress();
     }
 
@@ -60,11 +62,13 @@ public partial class MainWindow : Window
         var audit = await _api.GetAuditAsync();
         var storage = await _api.GetStorageSummaryAsync();
         var backups = await _api.GetBackupSummaryAsync();
+        var backupArchives = await _api.GetBackupArchivesAsync();
         var admins = _api.Identity?.Role == "owner" ? await _api.GetAdminsAsync() : [];
         _channels.Clear(); foreach (var item in channels) _channels.Add(item);
         _builds.Clear(); foreach (var item in builds) _builds.Add(item);
         _audit.Clear(); foreach (var item in audit) _audit.Add(item);
         _admins.Clear(); foreach (var item in admins) _admins.Add(item);
+        _backupArchives.Clear(); foreach (var item in backupArchives) _backupArchives.Add(item);
         AdminsNavButton.Visibility = _api.Identity?.Role == "owner" ? Visibility.Visible : Visibility.Collapsed;
         var selectedChannelId = (RolloutChannelCombo.SelectedItem as ChannelDto)?.Id;
         RolloutChannelCombo.ItemsSource = _channels;
@@ -183,6 +187,28 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, $"Roll back {channel.Id} to the previous publication?", "Confirm rollback", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await _api!.RollbackAsync(channel.Id);
         await RefreshDataAsync();
+    });
+
+
+    private async void RefreshBackups_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        var archives = await _api.GetBackupArchivesAsync();
+        _backupArchives.Clear();
+        foreach (var item in archives) _backupArchives.Add(item);
+        BackupVerifyLabel.Text = $"Loaded {archives.Count} archives";
+    });
+
+    private async void VerifyBackup_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        if (BackupsGrid.SelectedItem is not BackupArchiveDto archive)
+            throw new InvalidOperationException("Select a backup archive first.");
+        if (MessageBox.Show(this, $"Verify archive {archive.Filename}? This reads the archive and checks its database/APK inventory and SHA-256 values.", "Verify backup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        var result = await _api.VerifyBackupAsync(archive.Filename);
+        var count = result.TryGetProperty("build_count", out var bc) ? bc.ToString() : "n/a";
+        BackupVerifyLabel.Text = $"VERIFIED · {count} APK artifacts";
+        MessageBox.Show(this, $"Backup archive verified. APK artifacts: {count}.", "Backup verification", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
     private async void MfaEnroll_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
