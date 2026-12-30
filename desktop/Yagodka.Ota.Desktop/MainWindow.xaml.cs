@@ -39,6 +39,29 @@ public partial class MainWindow : Window
 
     private void SetStatus(string message) => GlobalStatus.Text = message;
 
+    private OtaApiClient RequireSignedIn()
+    {
+        if (_api?.Identity is null)
+            throw new InvalidOperationException("Sign in to the OTA server before performing this action.");
+        return _api;
+    }
+
+    private OtaApiClient RequireReleaseManager()
+    {
+        var client = RequireSignedIn();
+        if (client.Identity!.Role is not ("owner" or "admin"))
+            throw new InvalidOperationException("This action requires an Admin or Owner account.");
+        return client;
+    }
+
+    private OtaApiClient RequireOwner()
+    {
+        var client = RequireSignedIn();
+        if (client.Identity!.Role != "owner")
+            throw new InvalidOperationException("This action requires the Owner role.");
+        return client;
+    }
+
     private void ClearAuthenticatedState(string connectionMessage)
     {
         _api?.Dispose();
@@ -298,7 +321,7 @@ public partial class MainWindow : Window
 
     private async void UploadApk_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot import APKs.");
+        RequireReleaseManager();
         var dialog = new OpenFileDialog { Filter = "Android package (*.apk)|*.apk", Title = "Select APK to import" };
         if (dialog.ShowDialog(this) != true) return;
         var variantDialog = new VariantPickerWindow { Owner = this };
@@ -312,7 +335,7 @@ public partial class MainWindow : Window
 
     private async void Publish_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot publish.");
+        RequireReleaseManager();
         if (ChannelsGrid.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a release channel first.");
         if (PublishBuildCombo.SelectedValue is not string buildId) throw new InvalidOperationException("Select a compatible APK artifact.");
         var readiness = await _api!.GetReleaseReadinessAsync(channel.Id, buildId);
@@ -331,7 +354,7 @@ public partial class MainWindow : Window
 
     private async void Rollback_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot roll back.");
+        RequireReleaseManager();
         if (ChannelsGrid.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a release channel first.");
         if (MessageBox.Show(this, $"Roll back {channel.Id} to the previous publication?", "Confirm rollback", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         await _api!.RollbackAsync(channel.Id);
@@ -407,7 +430,7 @@ public partial class MainWindow : Window
 
     private async void ApplyAdminRole_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role != "owner") throw new InvalidOperationException("Only an owner can manage administrator accounts.");
+        RequireOwner();
         if (AdminsGrid.SelectedItem is not AdminDto admin) throw new InvalidOperationException("Select an administrator.");
         var role = (AdminRoleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? admin.Role;
         if (role == admin.Role) return;
@@ -419,7 +442,7 @@ public partial class MainWindow : Window
 
     private async void ToggleAdmin_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role != "owner") throw new InvalidOperationException("Only an owner can manage administrator accounts.");
+        RequireOwner();
         if (AdminsGrid.SelectedItem is not AdminDto admin) throw new InvalidOperationException("Select an administrator.");
         var nextDisabled = !admin.Disabled;
         if (admin.Username == _api.Identity.Username && nextDisabled)
@@ -441,7 +464,7 @@ public partial class MainWindow : Window
 
     private async void ImportGitHub_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot import APKs.");
+        RequireReleaseManager();
         if (GitHubAssetsGrid.SelectedItem is not GitHubAssetDto asset) throw new InvalidOperationException("Select an APK asset from the release list.");
         var variant = (GitHubVariantCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "akane";
         var channelId = GitHubChannelCombo.SelectedValue as string;
@@ -483,7 +506,7 @@ public partial class MainWindow : Window
 
     private async void StartRollout_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
-        if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot manage rollouts.");
+        RequireReleaseManager();
         if (RolloutChannelCombo.SelectedItem is not ChannelDto channel || string.IsNullOrWhiteSpace(channel.CurrentBuild))
             throw new InvalidOperationException("Select a channel with a published artifact.");
         if (MessageBox.Show(this, $"Start staged rollout for {channel.Id}, beginning with the internal stage?", "Start rollout", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
@@ -501,7 +524,7 @@ public partial class MainWindow : Window
     {
         await RunBusy(async () =>
         {
-            if (_api?.Identity?.Role == "viewer") throw new InvalidOperationException("Viewer accounts cannot manage rollouts.");
+            RequireReleaseManager();
             if (RolloutChannelCombo.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a rollout channel.");
             var prompt = destructive ? "This will invoke the channel rollback. Continue?" : $"Confirm rollout action: {action}?";
             if (MessageBox.Show(this, prompt, $"Rollout {action}", MessageBoxButton.YesNo, destructive ? MessageBoxImage.Warning : MessageBoxImage.Question) != MessageBoxResult.Yes) return;
