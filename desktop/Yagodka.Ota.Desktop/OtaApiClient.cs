@@ -96,6 +96,12 @@ public sealed class OtaApiClient : IDisposable
         return $"Archives: {count}";
     }
 
+    public async Task<System.Text.Json.JsonElement> GetReleaseReadinessAsync(string channelId, string buildId, CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/release-readiness?build_id={Uri.EscapeDataString(buildId)}"), ct);
+        return await ReadAsync<System.Text.Json.JsonElement>(response, ct);
+    }
+
     public async Task PublishAsync(string channelId, string buildId, bool allowNonIncreasing, CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Url($"api/v1/channels/{Uri.EscapeDataString(channelId)}/publish"))
@@ -129,11 +135,11 @@ public sealed class OtaApiClient : IDisposable
 
     private sealed class LoginResponse
     {
-        public string Id { get; set; } = "";
-        public string Username { get; set; } = "";
-        public string Role { get; set; } = "";
-        public string CsrfToken { get; set; } = "";
-        public bool MfaEnabled { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("id")] public string Id { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("username")] public string Username { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("role")] public string Role { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("csrf_token")] public string CsrfToken { get; set; } = "";
+        [System.Text.Json.Serialization.JsonPropertyName("mfa_enabled")] public bool MfaEnabled { get; set; }
     }
     public void Dispose() => _http.Dispose();
 }
