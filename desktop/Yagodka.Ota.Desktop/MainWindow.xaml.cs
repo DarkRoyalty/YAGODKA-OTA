@@ -192,6 +192,28 @@ public partial class MainWindow : Window
             MessageBox.Show(this, ex.Message, "YAGODKA OTA settings", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
+    private async void RunDiagnostics_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) throw new InvalidOperationException("Connect to the OTA server before running diagnostics.");
+        DiagnosticsResult.Text = "Checking API metadata…";
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var metadata = await _api.GetServiceMetadataAsync();
+        started.Stop();
+
+        var service = metadata.TryGetProperty("service", out var serviceValue) ? serviceValue.ToString() : "unknown";
+        var version = metadata.TryGetProperty("api_version", out var versionValue) ? versionValue.ToString() : "unknown";
+        var environment = metadata.TryGetProperty("environment", out var environmentValue) ? environmentValue.ToString() : "unknown";
+        var serverTime = metadata.TryGetProperty("server_time", out var timeValue) ? timeValue.ToString() : "unavailable";
+        var timeStatus = DateTimeOffset.TryParse(serverTime, out var parsedServerTime)
+            ? $"Server clock: {parsedServerTime.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}"
+            : "Server clock: unavailable";
+
+        DiagnosticsResult.Text = $"API reachable · {service} · API {version} · Environment: {environment}\\n"
+            + $"Endpoint: {_api.BaseUri.GetLeftPart(UriPartial.Authority)}\\n"
+            + $"Response time: {started.Elapsed.TotalMilliseconds:F0} ms · {timeStatus}";
+        SetStatus($"API diagnostics completed in {started.Elapsed.TotalMilliseconds:F0} ms");
+    });
+
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshDataAsync);
     private void ChannelsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBuildChoices();
 
