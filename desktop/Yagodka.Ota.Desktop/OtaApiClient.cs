@@ -57,7 +57,7 @@ public sealed class OtaApiClient : IDisposable
 
     public async Task<AdminIdentity> LoginAsync(string username, string password, string? totp, CancellationToken ct = default)
     {
-        var response = await _http.PostAsJsonAsync(Url("api/v1/auth/login"), new { username, password, totp_code = string.IsNullOrWhiteSpace(totp) ? null : totp }, _json, ct);
+        using var response = await _http.PostAsJsonAsync(Url("api/v1/auth/login"), new { username, password, totp_code = string.IsNullOrWhiteSpace(totp) ? null : totp }, _json, ct);
         var data = await ReadAsync<LoginResponse>(response, ct);
         CsrfToken = data.CsrfToken;
         Identity = new AdminIdentity(data.Id, data.Username, data.Role, data.CsrfToken, data.MfaEnabled);
@@ -79,11 +79,18 @@ public sealed class OtaApiClient : IDisposable
         return await ReadAsync<JsonElement>(response, ct);
     }
 
+    private async Task<T?> GetJsonAsync<T>(string path, CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url(path), ct);
+        var body = await ReadAsync<JsonElement>(response, ct);
+        return body.Deserialize<T>(_json);
+    }
+
     public async Task<List<ChannelDto>> GetChannelsAsync(CancellationToken ct = default) =>
-        await _http.GetFromJsonAsync<List<ChannelDto>>(Url("api/v1/channels"), _json, ct) ?? [];
+        await GetJsonAsync<List<ChannelDto>>("api/v1/channels", ct) ?? [];
 
     public async Task<List<BuildDto>> GetBuildsAsync(CancellationToken ct = default) =>
-        await _http.GetFromJsonAsync<List<BuildDto>>(Url("api/v1/builds?limit=100"), _json, ct) ?? [];
+        await GetJsonAsync<List<BuildDto>>("api/v1/builds?limit=100", ct) ?? [];
 
     public async Task<List<AuditDto>> GetAuditAsync(CancellationToken ct = default)
     {
@@ -155,7 +162,8 @@ public sealed class OtaApiClient : IDisposable
         using var response = await _http.GetAsync(Url($"api/v1/artifacts/{Uri.EscapeDataString(buildId)}/download"), HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
             await ReadAsync<JsonElement>(response, ct);
-        if (expectedSize < 1 || expectedSha256.Length != 64)
+        if (expectedSize < 1 || expectedSha256 is null || expectedSha256.Length != 64 ||
+            !expectedSha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("Registry artifact integrity metadata is invalid.");
         var fullDestinationPath = Path.GetFullPath(destinationPath);
         var destinationDirectory = Path.GetDirectoryName(fullDestinationPath);
