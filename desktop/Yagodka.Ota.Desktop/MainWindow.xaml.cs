@@ -170,18 +170,27 @@ public partial class MainWindow : Window
 
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
-        var address = SettingsApiAddressBox.Text.Trim();
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
-            throw new InvalidOperationException("Use an HTTPS API address. HTTP is allowed only for localhost development.");
+        try
+        {
+            var address = SettingsApiAddressBox.Text.Trim();
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
+                throw new InvalidOperationException("Use an HTTPS API address. HTTP is allowed only for localhost development.");
 
-        _preferences = new DesktopPreferences(
-            NotificationsEnabledCheck.IsChecked == true,
-            MinimizeToTrayCheck.IsChecked == true);
-        DesktopSettings.Save(uri.ToString(), _preferences);
-        ApiAddressBox.Text = uri.ToString();
-        SettingsSaveStatus.Text = "Preferences saved for this Windows user.";
-        SetStatus("Desktop preferences saved");
+            var preferences = new DesktopPreferences(
+                NotificationsEnabledCheck.IsChecked == true,
+                MinimizeToTrayCheck.IsChecked == true);
+            DesktopSettings.Save(uri.ToString(), preferences);
+            _preferences = preferences;
+            ApiAddressBox.Text = uri.ToString();
+            SettingsSaveStatus.Text = "Preferences saved for this Windows user.";
+            SetStatus("Desktop preferences saved");
+        }
+        catch (Exception ex)
+        {
+            SettingsSaveStatus.Text = "Could not save preferences.";
+            MessageBox.Show(this, ex.Message, "YAGODKA OTA settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshDataAsync);
     private void ChannelsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBuildChoices();
