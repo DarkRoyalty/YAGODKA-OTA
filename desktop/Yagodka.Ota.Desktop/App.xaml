@@ -107,6 +107,72 @@
       <Setter Property="Padding" Value="7,5"/>
     </Style>
     <Style TargetType="PasswordBox"><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Background" Value="#FF100B14"/><Setter Property="BorderBrush" Value="#66FF4DB8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,5,0,12"/></Style>
+    <Style TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+      <Setter Property="Margin" Value="3,5,10,5"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="20"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Border x:Name="CheckChrome" Width="16" Height="16" CornerRadius="4"
+                      BorderThickness="1" BorderBrush="#FF80617F"
+                      Background="#FF100B14" VerticalAlignment="Center"/>
+              <Path x:Name="CheckMark" Grid.Column="0" Data="M 3,8 L 6.5,12 L 13,4"
+                    Stroke="#FFFFFFFF" StrokeThickness="1.8"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    Visibility="Collapsed" VerticalAlignment="Center"
+                    HorizontalAlignment="Center"/>
+              <ContentPresenter Grid.Column="1" VerticalAlignment="Center"
+                                RecognizesAccessKey="True"
+                                Margin="5,0,0,0"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="CheckChrome" Property="Background" Value="#FFB03AE0"/>
+                <Setter TargetName="CheckChrome" Property="BorderBrush" Value="#FFFF72C9"/>
+                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="CheckChrome" Property="BorderBrush" Value="#FFFF72C9"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="CheckChrome" Property="BorderBrush" Value="#FFFFB5E4"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ProgressBar">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+      <Setter Property="Background" Value="#FF100B14"/>
+      <Setter Property="BorderBrush" Value="#66FF4DB8"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ProgressBar">
+            <Border Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="7" ClipToBounds="True">
+              <Grid x:Name="PART_Track">
+                <Border x:Name="PART_Indicator" HorizontalAlignment="Left"
+                        Background="{TemplateBinding Foreground}"
+                        CornerRadius="6"/>
+              </Grid>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="DataGrid"><Setter Property="Background" Value="{StaticResource PanelBrush}"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="RowBackground" Value="#FF19101D"/><Setter Property="AlternatingRowBackground" Value="#FF211629"/><Setter Property="BorderBrush" Value="#55FF4DB8"/><Setter Property="GridLinesVisibility" Value="Horizontal"/><Setter Property="HeadersVisibility" Value="Column"/><Setter Property="CanUserAddRows" Value="False"/><Setter Property="AutoGenerateColumns" Value="True"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="Margin" Value="0,12,0,12"/></Style>
   </Application.Resources>
 </Application>
