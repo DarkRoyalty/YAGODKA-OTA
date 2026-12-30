@@ -47,3 +47,10 @@ public sealed class AdminDto
     [System.Text.Json.Serialization.JsonPropertyName("created_at")] public DateTimeOffset CreatedAt { get; set; }
     [System.Text.Json.Serialization.JsonPropertyName("last_login_at")] public DateTimeOffset? LastLoginAt { get; set; }
 }
+
+public sealed class BackupArchiveDto
+{
+    [System.Text.Json.Serialization.JsonPropertyName("filename")] public string Filename { get; set; } = "";
+    [System.Text.Json.Serialization.JsonPropertyName("size_bytes")] public long SizeBytes { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("modified_at")] public DateTimeOffset ModifiedAt { get; set; }
+}
