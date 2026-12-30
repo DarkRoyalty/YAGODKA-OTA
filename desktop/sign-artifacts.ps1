@@ -53,6 +53,9 @@ try {
     if (-not [string]::Equals($actualThumbprint, $expectedThumbprint, [StringComparison]::Ordinal)) {
         throw "The supplied PFX does not match the pinned Authenticode publisher certificate."
     }
+    if (-not $certificate.HasPrivateKey) {
+        throw "The pinned Authenticode certificate does not contain a private key."
+    }
     $now = [DateTime]::UtcNow
     if ($now -lt $certificate.NotBefore.ToUniversalTime() -or $now -gt $certificate.NotAfter.ToUniversalTime()) {
         throw "The Authenticode publisher certificate is outside its validity period."
