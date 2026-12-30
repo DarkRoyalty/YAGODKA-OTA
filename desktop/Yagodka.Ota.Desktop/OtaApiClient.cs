@@ -134,6 +134,22 @@ public sealed class OtaApiClient : IDisposable
     }
 
 
+
+    public async Task<List<AdminDto>> GetAdminsAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("api/v1/admins"), ct);
+        return await ReadAsync<List<AdminDto>>(response, ct);
+    }
+
+    public async Task UpdateAdminAsync(string adminId, string role, bool disabled, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Patch, Url($"api/v1/admins/{Uri.EscapeDataString(adminId)}"))
+        { Content = JsonContent.Create(new { role, disabled }, options: _json) };
+        request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
+        using var response = await _http.SendAsync(request, ct);
+        await ReadAsync<JsonElement>(response, ct);
+    }
+
     public async Task<List<GitHubAssetDto>> GetGitHubAssetsAsync(CancellationToken ct = default)
     {
         using var response = await _http.GetAsync(Url("api/v1/integrations/github/releases?limit=50"), ct);
