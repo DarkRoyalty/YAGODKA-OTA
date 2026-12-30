@@ -17,10 +17,22 @@ public sealed class OtaApiClient : IDisposable
 
     public OtaApiClient(string baseUrl)
     {
-        if (!Uri.TryCreate(baseUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
-            throw new ArgumentException("Use an HTTPS API address. HTTP is allowed only for localhost development.");
+        if (!Uri.TryCreate(baseUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            || string.IsNullOrWhiteSpace(uri.Host)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment))
+            throw new ArgumentException("Enter an HTTPS API address without embedded credentials, query parameters or fragments. HTTP is allowed only for localhost development.");
         BaseUri = uri;
-        var handler = new HttpClientHandler { CookieContainer = _cookies, UseCookies = true, AutomaticDecompression = DecompressionMethods.All };
+        var handler = new HttpClientHandler
+        {
+            CookieContainer = _cookies,
+            UseCookies = true,
+            AutomaticDecompression = DecompressionMethods.All,
+            // Never forward the authenticated session through an automatic redirect.
+            AllowAutoRedirect = false
+        };
         _http = new HttpClient(handler) { BaseAddress = BaseUri, Timeout = TimeSpan.FromMinutes(5) };
         _http.DefaultRequestHeaders.TryAddWithoutValidation("Origin", BaseUri.GetLeftPart(UriPartial.Authority));
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("YAGODKA-OTA-Desktop/1.0");
