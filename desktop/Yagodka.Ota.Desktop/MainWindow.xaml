@@ -48,7 +48,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,20">
           <StackPanel><TextBlock x:Name="PageTitle" Text="Overview" FontSize="28" FontWeight="SemiBold"/><TextBlock x:Name="PageSubtitle" Text="Release infrastructure at a glance" Foreground="#FFB6A8BA" Margin="0,4,0,0"/></StackPanel>
-          <Button Content="↻ Refresh" Click="Refresh_Click" HorizontalAlignment="Right" Margin="Auto,0,0,0"/>
+          <Button Content="↻ Refresh" Click="Refresh_Click" HorizontalAlignment="Right" Margin="30,0,0,0"/>
         </StackPanel>
         <Grid Grid.Row="1">
           <Grid x:Name="OverviewPage">
@@ -69,7 +69,7 @@
           </Grid>
           <Grid x:Name="ChannelsPage" Visibility="Collapsed">
             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <DataGrid x:Name="ChannelsGrid" SelectionMode="Single" AutoGenerateColumns="False"><DataGrid.Columns><DataGridTextColumn Header="Channel" Binding="{Binding Id}" Width="*"/><DataGridTextColumn Header="Track" Binding="{Binding Track}" Width="100"/><DataGridTextColumn Header="Variant" Binding="{Binding Variant}" Width="120"/><DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100"/><DataGridTextColumn Header="Current artifact" Binding="{Binding CurrentBuild}" Width="2*"/></DataGrid.Columns></DataGrid>
+            <DataGrid x:Name="ChannelsGrid" SelectionMode="Single" SelectionChanged="ChannelsGrid_SelectionChanged" AutoGenerateColumns="False"><DataGrid.Columns><DataGridTextColumn Header="Channel" Binding="{Binding Id}" Width="*"/><DataGridTextColumn Header="Track" Binding="{Binding Track}" Width="100"/><DataGridTextColumn Header="Variant" Binding="{Binding Variant}" Width="120"/><DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100"/><DataGridTextColumn Header="Current artifact" Binding="{Binding CurrentBuild}" Width="2*"/></DataGrid.Columns></DataGrid>
             <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,0"><TextBlock Text="Selected APK:" VerticalAlignment="Center" Foreground="#FFB6A8BA" Margin="0,0,8,0"/><ComboBox x:Name="PublishBuildCombo" Width="340" DisplayMemberPath="Display" SelectedValuePath="Id" Background="#FF211629" Foreground="#FF160F19"/><Button Content="Publish selected" Click="Publish_Click" Background="#FF8E2ACB"/><Button Content="Rollback channel" Click="Rollback_Click"/></StackPanel>
           </Grid>
           <Grid x:Name="HistoryPage" Visibility="Collapsed"><DataGrid x:Name="HistoryGrid" AutoGenerateColumns="False"><DataGrid.Columns><DataGridTextColumn Header="Time" Binding="{Binding CreatedAt}" Width="190"/><DataGridTextColumn Header="Actor" Binding="{Binding Actor}" Width="130"/><DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="190"/><DataGridTextColumn Header="Target" Binding="{Binding TargetType}" Width="110"/><DataGridTextColumn Header="Details" Binding="{Binding Details}" Width="*"/></DataGrid.Columns></DataGrid></Grid>
