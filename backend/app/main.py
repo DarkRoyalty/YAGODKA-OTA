@@ -891,9 +891,8 @@ def list_backup_archives(_: AdminUser = Depends(current_admin)):
     if not BACKUP_DIR.is_dir():
         return {"items": [], "total": 0}
     items = []
-    for archive in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar"), key=lambda item: item.stat().st_mtime, reverse=True):
-        if not archive.is_file() or archive.is_symlink():
-            continue
+    archives = [item for item in BACKUP_DIR.glob("yagodka-ota-*.tar") if not item.is_symlink() and item.is_file()]
+    for archive in sorted(archives, key=lambda item: item.stat().st_mtime, reverse=True):
         stat = archive.stat()
         items.append({
             "filename": archive.name,
