@@ -165,11 +165,9 @@ public sealed class OtaApiClient : IDisposable
         var destinationDirectory = Path.GetDirectoryName(fullDestinationPath);
         if (string.IsNullOrWhiteSpace(destinationDirectory) || !Directory.Exists(destinationDirectory))
             throw new DirectoryNotFoundException("The selected download folder does not exist.");
-        var partialPath = fullDestinationPath + ".partial";
+        var partialPath = fullDestinationPath + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
-            if (File.Exists(partialPath))
-                File.Delete(partialPath);
             await using var source = await response.Content.ReadAsStreamAsync(ct);
             using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             long total = 0;
