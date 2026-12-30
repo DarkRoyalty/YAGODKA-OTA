@@ -32,7 +32,21 @@ public partial class MainWindow : Window
     private async Task RunBusy(Func<Task> action)
     {
         try { IsEnabled = false; await action(); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Warning); SetStatus("Operation failed"); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Warning);
+            SetStatus("Operation failed");
+            if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } && WorkspaceView.Visibility == Visibility.Visible)
+            {
+                _api?.Dispose();
+                _api = null;
+                WorkspaceView.Visibility = Visibility.Collapsed;
+                LoginView.Visibility = Visibility.Visible;
+                LogoutButton.Visibility = Visibility.Collapsed;
+                IdentityLabel.Text = "Signed out";
+                ConnectionLabel.Text = "● Session expired";
+            }
+        }
         finally { IsEnabled = true; }
     }
 
