@@ -11,6 +11,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ChannelDto> _channels = [];
     private readonly ObservableCollection<BuildDto> _builds = [];
     private readonly ObservableCollection<AuditDto> _audit = [];
+    private readonly ObservableCollection<AdminDto> _admins = [];
     private string _page = "Overview";
 
     public MainWindow()
@@ -21,6 +22,7 @@ public partial class MainWindow : Window
         BuildsGrid.ItemsSource = _builds;
         ChannelsGrid.ItemsSource = _channels;
         HistoryGrid.ItemsSource = _audit;
+        AdminsGrid.ItemsSource = _admins;
         ApiAddressBox.Text = DesktopSettings.LoadApiAddress();
     }
 
@@ -58,9 +60,12 @@ public partial class MainWindow : Window
         var audit = await _api.GetAuditAsync();
         var storage = await _api.GetStorageSummaryAsync();
         var backups = await _api.GetBackupSummaryAsync();
+        var admins = _api.Identity?.Role == "owner" ? await _api.GetAdminsAsync() : [];
         _channels.Clear(); foreach (var item in channels) _channels.Add(item);
         _builds.Clear(); foreach (var item in builds) _builds.Add(item);
         _audit.Clear(); foreach (var item in audit) _audit.Add(item);
+        _admins.Clear(); foreach (var item in admins) _admins.Add(item);
+        AdminsNavButton.Visibility = _api.Identity?.Role == "owner" ? Visibility.Visible : Visibility.Collapsed;
         var selectedChannelId = (RolloutChannelCombo.SelectedItem as ChannelDto)?.Id;
         RolloutChannelCombo.ItemsSource = _channels;
         GitHubChannelCombo.ItemsSource = _channels;
@@ -93,16 +98,23 @@ public partial class MainWindow : Window
         ChannelsPage.Visibility = page == "Release Channels" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = page == "History & Audit" ? Visibility.Visible : Visibility.Collapsed;
         GitHubPage.Visibility = page == "GitHub Releases" ? Visibility.Visible : Visibility.Collapsed;
+        AdminsPage.Visibility = page == "Administrators" ? Visibility.Visible : Visibility.Collapsed;
         RolloutPage.Visibility = page == "Rollout Manager" ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = page == "Storage & Backups" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
-        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
+        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
     }
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowPage("Overview");
     private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("APK Registry");
     private void Channels_Click(object sender, RoutedEventArgs e) => ShowPage("Release Channels");
     private void History_Click(object sender, RoutedEventArgs e) => ShowPage("History & Audit");
     private void GitHub_Click(object sender, RoutedEventArgs e) => ShowPage("GitHub Releases");
+    private async void Admins_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api?.Identity?.Role != "owner") return;
+        ShowPage("Administrators");
+        await RunBusy(RefreshDataAsync);
+    }
     private async void Rollout_Click(object sender, RoutedEventArgs e)
     {
         ShowPage("Rollout Manager");
