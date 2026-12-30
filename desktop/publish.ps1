@@ -23,7 +23,7 @@ if (-not (Test-Path $exe)) {
     throw "Publish completed but the expected executable was not found: $exe"
 }
 
-if ($env:YAGODKA_CODESIGN_PFX_BASE64 -and $env:YAGODKA_CODESIGN_PFX_PASSWORD) {
+if ($env:YAGODKA_CODESIGN_PFX_BASE64 -and $env:YAGODKA_CODESIGN_PFX_PASSWORD -and $env:YAGODKA_CODESIGN_CERT_THUMBPRINT) {
     & (Join-Path $PSScriptRoot "sign-artifacts.ps1") -Path $exe
     if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
 } else {
