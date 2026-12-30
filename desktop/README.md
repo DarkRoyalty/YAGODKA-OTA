@@ -104,6 +104,15 @@ The signed manifest payload is UTF-8 JSON. Its detached signature is Base64-enco
 ```
 
 
+To create the detached manifest signature in a protected Windows release environment, set `YAGODKA_CODESIGN_PFX_BASE64`, `YAGODKA_CODESIGN_PFX_PASSWORD`, and `YAGODKA_UPDATE_PUBLISHER_THUMBPRINT`, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\\desktop\\sign-update-manifest.ps1 `
+  -ManifestPath .\\release\\update-manifest.json
+```
+
+The signer checks that the PFX certificate matches the separately pinned thumbprint, is currently valid, and contains an RSA private key of at least 2048 bits. It signs the exact manifest file bytes using RSA/SHA-256 PKCS#1 v1.5 and writes a Base64 `.sig` file. The temporary PFX file is removed after signing. Supply secrets only through protected environment variables; never commit them or print them in CI logs.
+
 Before any future installer/updater consumes a downloaded package, verify the actual Windows Authenticode signature as well as the manifest hash and size. The standalone fail-closed check is:
 
 ```powershell
