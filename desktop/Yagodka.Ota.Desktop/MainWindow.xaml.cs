@@ -108,10 +108,24 @@ public partial class MainWindow : Window
         try { IsEnabled = false; await action(); }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Warning);
-            SetStatus("Operation failed");
-            if (ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } && WorkspaceView.Visibility == Visibility.Visible)
+            var message = ex switch
+            {
+                OperationCanceledException => "The request timed out or was cancelled. Check the connection and try again.",
+                HttpRequestException httpError => httpError.Message,
+                InvalidDataException => ex.Message,
+                DirectoryNotFoundException => ex.Message,
+                UnauthorizedAccessException => "Windows denied access to the selected file or folder.",
+                _ => "The operation could not be completed. Check the connection and try again."
+            };
+            var sessionExpired = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized }
+                && WorkspaceView.Visibility == Visibility.Visible;
+            if (sessionExpired)
+            {
                 ClearAuthenticatedState("● Session expired");
+                message = "Your session has expired. Sign in again.";
+            }
+            MessageBox.Show(this, message, "YAGODKA OTA", MessageBoxButton.OK, MessageBoxImage.Warning);
+            SetStatus(sessionExpired ? "Session expired" : "Operation failed");
         }
         finally { IsEnabled = true; }
     }
