@@ -73,6 +73,8 @@ The Settings page stores the API address for the next sign-in, notification pref
 
 ## Build a Windows installer
 
+The installer uses a per-user installation under `%LocalAppData%\\Programs\\YAGODKA OTA` and does not request administrator privileges. This keeps the desktop control client within the current Windows user's profile and avoids elevating a routine operator application.
+
 Install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run:
 
 ```powershell
