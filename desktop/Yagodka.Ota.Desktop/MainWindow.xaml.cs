@@ -61,6 +61,10 @@ public partial class MainWindow : Window
         _channels.Clear(); foreach (var item in channels) _channels.Add(item);
         _builds.Clear(); foreach (var item in builds) _builds.Add(item);
         _audit.Clear(); foreach (var item in audit) _audit.Add(item);
+        var selectedChannelId = (RolloutChannelCombo.SelectedItem as ChannelDto)?.Id;
+        RolloutChannelCombo.ItemsSource = _channels;
+        GitHubChannelCombo.ItemsSource = _channels;
+        if (selectedChannelId is not null) RolloutChannelCombo.SelectedValue = selectedChannelId;
         ChannelCount.Text = channels.Count.ToString();
         BuildCount.Text = builds.Count.ToString();
         RoleValue.Text = _api.Identity?.Role ?? "—";
@@ -88,14 +92,23 @@ public partial class MainWindow : Window
         BuildsPage.Visibility = page == "APK Registry" ? Visibility.Visible : Visibility.Collapsed;
         ChannelsPage.Visibility = page == "Release Channels" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = page == "History & Audit" ? Visibility.Visible : Visibility.Collapsed;
+        GitHubPage.Visibility = page == "GitHub Releases" ? Visibility.Visible : Visibility.Collapsed;
+        RolloutPage.Visibility = page == "Rollout Manager" ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = page == "Storage & Backups" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
-        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
+        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "History & Audit" => "Administrative actions and publication history", _ => "Artifact storage and disaster recovery" };
     }
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowPage("Overview");
     private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("APK Registry");
     private void Channels_Click(object sender, RoutedEventArgs e) => ShowPage("Release Channels");
     private void History_Click(object sender, RoutedEventArgs e) => ShowPage("History & Audit");
+    private void GitHub_Click(object sender, RoutedEventArgs e) => ShowPage("GitHub Releases");
+    private async void Rollout_Click(object sender, RoutedEventArgs e)
+    {
+        ShowPage("Rollout Manager");
+        if (RolloutChannelCombo.SelectedItem is null && _channels.Count > 0) RolloutChannelCombo.SelectedIndex = 0;
+        await RunBusy(RefreshRolloutAsync);
+    }
     private void Storage_Click(object sender, RoutedEventArgs e) => ShowPage("Storage & Backups");
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunBusy(RefreshDataAsync);
     private void ChannelsGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBuildChoices();
