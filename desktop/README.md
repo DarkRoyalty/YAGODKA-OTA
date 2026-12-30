@@ -57,6 +57,16 @@ The self-contained executable is produced under `desktop\artifacts\win-x64\YAGOD
 The desktop client never embeds database credentials, GitHub tokens, S3 keys, APK signing keys or manifest private keys. Those remain on the server. Password and TOTP are not persisted. The API session is held in an in-memory cookie container and is revoked on sign-out.
 
 
+## Desktop role permissions
+
+The desktop UI mirrors the backend role boundaries and keeps server-side authorization authoritative:
+
+- **Viewer** can inspect release/build data, rollout status, audit history, storage and backup archive listings. Import, publish, rollback, rollout mutation and backup verification controls are hidden; the corresponding action handlers also reject viewer access.
+- **Admin** can operate release and rollout workflows and verify backup archives, but cannot manage administrator accounts.
+- **Owner** has the administrator-management page in addition to admin capabilities.
+
+Hiding a control is only a usability measure. The API must continue enforcing every permission independently; the desktop client never treats UI visibility as an authorization boundary.
+
 ## Desktop settings
 
 The Settings page stores the API address for the next sign-in, notification preference and minimize-to-tray preference in the current Windows user's Local AppData folder. It does not store passwords, TOTP codes, session cookies or API secrets. Switching the saved API address does not change an already authenticated session; sign out and reconnect to use it.
