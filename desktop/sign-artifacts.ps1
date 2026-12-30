@@ -86,7 +86,17 @@ try {
 
         & $signtool verify /pa /v $fullPath
         if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed for $fullPath (exit $LASTEXITCODE)." }
-        Write-Host "Authenticode signature verified: $fullPath" -ForegroundColor Green
+
+        $signature = Get-AuthenticodeSignature -LiteralPath $fullPath
+        if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or
+            $null -eq $signature.SignerCertificate) {
+            throw "Windows does not report a valid Authenticode signature for $fullPath."
+        }
+        $signedThumbprint = ($signature.SignerCertificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+        if (-not [string]::Equals($signedThumbprint, $expectedThumbprint, [StringComparison]::Ordinal)) {
+            throw "The signed artifact publisher does not match the pinned Authenticode certificate: $fullPath"
+        }
+        Write-Host "Pinned Authenticode publisher verified: $fullPath" -ForegroundColor Green
     }
 }
 finally {
