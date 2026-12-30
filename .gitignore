@@ -14,3 +14,9 @@ postgres_data/
 .idea/
 .vscode/
 .DS_Store
+
+# .NET desktop build output
+**/bin/
+**/obj/
+*.user
+*.suo
