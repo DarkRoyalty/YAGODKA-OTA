@@ -69,7 +69,7 @@ Hiding a control is only a usability measure. The API must continue enforcing ev
 
 ## Desktop settings
 
-The Settings page stores the API address for the next sign-in, notification preference and minimize-to-tray preference in the current Windows user's Local AppData folder. It does not store passwords, TOTP codes, session cookies or API secrets. Switching the saved API address does not change an already authenticated session; sign out and reconnect to use it.
+The Settings page stores the API address for the next sign-in, notification preference and minimize-to-tray preference in the current Windows user's Local AppData folder. It does not store passwords, TOTP codes, session cookies or API secrets. Switching the saved API address does not change an already authenticated session; sign out and reconnect to use it. When minimize-to-tray is enabled, closing the window keeps the client in the notification area; when disabled, closing the window exits the application.
 
 ## Build a Windows installer
 
