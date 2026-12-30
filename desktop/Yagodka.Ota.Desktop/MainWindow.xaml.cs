@@ -628,7 +628,6 @@ public partial class MainWindow : Window
     {
         _allowClose = true;
         Close();
-        System.Windows.Application.Current.Shutdown();
     }
 
 
