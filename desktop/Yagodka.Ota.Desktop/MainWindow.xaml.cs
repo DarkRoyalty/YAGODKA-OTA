@@ -156,7 +156,7 @@ public partial class MainWindow : Window
         if (BuildsGrid.SelectedItem is not BuildDto build) throw new InvalidOperationException("Select an APK artifact first.");
         var dialog = new SaveFileDialog { Filter = "Android package (*.apk)|*.apk", FileName = build.FileName, Title = "Save APK artifact" };
         if (dialog.ShowDialog(this) != true) return;
-        await _api.DownloadArtifactAsync(build.Id, dialog.FileName);
+        await _api.DownloadArtifactAsync(build.Id, dialog.FileName, build.Sha256, build.SizeBytes);
         SetStatus($"Downloaded {build.FileName}");
         MessageBox.Show(this, "APK artifact downloaded.", "Download complete", MessageBoxButton.OK, MessageBoxImage.Information);
     });
