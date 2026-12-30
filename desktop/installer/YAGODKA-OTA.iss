@@ -1,5 +1,7 @@
 #define AppName "YAGODKA OTA"
-#define AppVersion "1.0.0"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
 #define AppPublisher "YAGODKA"
 #define AppExeName "YAGODKA OTA.exe"
 
