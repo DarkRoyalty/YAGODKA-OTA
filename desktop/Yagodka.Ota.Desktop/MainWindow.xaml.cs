@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         var storage = await _api.GetStorageSummaryAsync();
         var backups = await _api.GetBackupSummaryAsync();
         var backupArchives = await _api.GetBackupArchivesAsync();
-        var admins = _api.Identity?.Role == "owner" ? await _api.GetAdminsAsync() : [];
+        List<AdminDto> admins = _api.Identity?.Role == "owner" ? await _api.GetAdminsAsync() : new List<AdminDto>();
         _channels.Clear(); foreach (var item in channels) _channels.Add(item);
         _builds.Clear(); foreach (var item in builds) _builds.Add(item);
         _audit.Clear(); foreach (var item in audit) _audit.Add(item);
