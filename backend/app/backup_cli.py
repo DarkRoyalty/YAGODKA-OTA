@@ -4,7 +4,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, create_backup, verify_backup
+from app.backup import BACKUP_DIR, create_backup, replicate_backup, verify_backup
 
 
 def main() -> None:
@@ -12,6 +12,7 @@ def main() -> None:
     parser.add_argument("--create", action="store_true", help="create a complete backup")
     parser.add_argument("--verify", metavar="ARCHIVE", help="verify archive contents and SHA-256")
     parser.add_argument("--list", action="store_true", help="list available backup archives")
+    parser.add_argument("--replicate", metavar="ARCHIVE", help="verify and copy an archive to the remote S3 vault")
     parser.add_argument("--restore", metavar="ARCHIVE", help="preview a database restore")
     parser.add_argument("--apply", action="store_true", help="perform the requested destructive restore")
     parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
@@ -21,6 +22,8 @@ def main() -> None:
         print(f"Backup created: {path.name} ({path.stat().st_size} bytes)")
     elif args.verify:
         print(verify_backup(Path(args.verify)))
+    elif args.replicate:
+        print(replicate_backup(Path(args.replicate)))
     elif args.list:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         for item in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar")):
