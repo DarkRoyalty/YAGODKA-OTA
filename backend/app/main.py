@@ -24,7 +24,7 @@ from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secr
 from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
-from app.backup import backup_status
+from app.backup import BACKUP_DIR, backup_status, verify_backup
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -883,6 +883,44 @@ def github_releases(
 @app.get("/api/v1/storage/status")
 def get_storage_status(_: AdminUser = Depends(current_admin)):
     return storage_status()
+
+
+
+@app.get("/api/v1/backups/archives")
+def list_backup_archives(_: AdminUser = Depends(current_admin)):
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    items = []
+    for archive in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar"), key=lambda item: item.stat().st_mtime, reverse=True):
+        if not archive.is_file() or archive.is_symlink():
+            continue
+        stat = archive.stat()
+        items.append({
+            "filename": archive.name,
+            "size_bytes": stat.st_size,
+            "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        })
+    return {"items": items, "total": len(items)}
+
+
+class BackupVerifyRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+
+
+@app.post("/api/v1/backups/verify")
+def verify_backup_archive(payload: BackupVerifyRequest, _: AdminUser = Depends(require_csrf)):
+    filename = payload.filename
+    if Path(filename).name != filename or not filename.startswith("yagodka-ota-") or not filename.endswith(".tar"):
+        raise HTTPException(status_code=422, detail="Invalid backup archive name")
+    archive = BACKUP_DIR / filename
+    try:
+        if archive.is_symlink() or not archive.is_file() or archive.resolve().parent != BACKUP_DIR.resolve():
+            raise HTTPException(status_code=404, detail="Backup archive not found")
+        result = verify_backup(archive)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Backup archive verification failed") from exc
+    return {"filename": filename, "verified": True, **result}
 
 
 @app.get("/api/v1/backups/status")
