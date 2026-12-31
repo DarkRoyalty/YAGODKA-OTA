@@ -57,6 +57,7 @@ If these values are absent, the scripts intentionally produce unsigned artifacts
 - [ ] Enroll and disable MFA on a disposable test account.
 - [ ] Check audit history, storage status, backup archive listing and read-only archive verification.
 - [ ] Check minimize-to-tray, notifications, refresh and exit behavior.
+- [ ] Run Settings connection diagnostics and confirm the API metadata and database readiness status are displayed separately.
 - [ ] Confirm changing the saved API address affects the next sign-in only.
 - [ ] Confirm remote API access requires HTTPS and that HTTP is accepted only for loopback development.
 
