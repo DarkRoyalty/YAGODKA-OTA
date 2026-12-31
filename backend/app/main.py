@@ -372,7 +372,7 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Published artifact registry is inconsistent")
     artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
     if not artifact_check["available"] or not artifact_check["size_matches"] or not artifact_check["sha256_matches"]:
-        raise HTTPException(status_code=503, detail="Published APK failed storage integrity verification")
+        raise HTTPException(status_code=503, detail="Published Windows EXE failed storage integrity verification")
     private_key = os.getenv("OTA_MANIFEST_PRIVATE_KEY_B64", "").strip()
     if not private_key:
         raise HTTPException(status_code=503, detail="Manifest signing is not configured")
@@ -410,8 +410,8 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
 @app.get("/api/v1/artifacts/{build_id}/download")
 def download_artifact(build_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, build_id)
-    if build is None:
-        raise HTTPException(status_code=404, detail="Artifact not found")
+    if build is None or build.artifact_kind != "windows-exe":
+        raise HTTPException(status_code=404, detail="Windows EXE artifact not found")
     integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
     if not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]:
         raise HTTPException(status_code=503, detail="Artifact failed storage integrity verification")
@@ -441,7 +441,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
 
     safe_filename = build.file_name.replace("\r", "").replace("\n", "").replace('"', "")
     return StreamingResponse(
-        stream_s3_object(), media_type="application/vnd.android.package-archive",
+        stream_s3_object(), media_type="application/vnd.microsoft.portable-executable",
         headers={**headers, "Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
 
@@ -573,11 +573,11 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
     target = db.get(Build, latest.previous_build_id)
     if target is None:
         raise HTTPException(status_code=409, detail="Previous artifact is no longer available")
-    if target.variant != channel.variant:
-        raise HTTPException(status_code=409, detail="Previous artifact does not match channel variant")
+    if target.variant != channel.variant or target.artifact_kind != "windows-exe":
+        raise HTTPException(status_code=409, detail="Previous artifact does not match the Windows channel")
     target_integrity = verify_artifact(target.storage_key, target.sha256, target.size_bytes)
     if not target_integrity["available"] or not target_integrity["size_matches"] or not target_integrity["sha256_matches"]:
-        raise HTTPException(status_code=409, detail="Rollback target failed APK storage integrity verification")
+        raise HTTPException(status_code=409, detail="Rollback target failed Windows EXE storage integrity verification")
     publication = Publication(
         id=str(uuid.uuid4()), channel_id=channel.id, build_id=target.id,
         previous_build_id=current, published_by=user.username,
@@ -849,8 +849,8 @@ def list_builds(variant: Variant | None = Query(default=None),
 @app.get("/api/v1/builds/{build_id}", response_model=BuildSummary)
 def get_build(build_id: str, db: Session = Depends(get_db)) -> Build:
     build = db.get(Build, build_id)
-    if build is None:
-        raise HTTPException(status_code=404, detail="Build not found")
+    if build is None or build.artifact_kind != "windows-exe":
+        raise HTTPException(status_code=404, detail="Windows EXE build not found")
     return build
 
 
