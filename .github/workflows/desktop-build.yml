@@ -28,6 +28,9 @@ jobs:
           YAGODKA_CODESIGN_PFX_BASE64: ${{ secrets.YAGODKA_CODESIGN_PFX_BASE64 }}
           YAGODKA_CODESIGN_PFX_PASSWORD: ${{ secrets.YAGODKA_CODESIGN_PFX_PASSWORD }}
           YAGODKA_CODESIGN_CERT_THUMBPRINT: ${{ secrets.YAGODKA_CODESIGN_CERT_THUMBPRINT }}
+          OTA_MANIFEST_PUBLIC_KEY_B64: ${{ vars.OTA_MANIFEST_PUBLIC_KEY_B64 }}
+          OTA_MANIFEST_KEY_ID: ${{ vars.OTA_MANIFEST_KEY_ID }}
+          OTA_WINDOWS_PUBLISHER_THUMBPRINT: ${{ vars.OTA_WINDOWS_PUBLISHER_THUMBPRINT }}
         run: ./desktop/build-installer.ps1
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
