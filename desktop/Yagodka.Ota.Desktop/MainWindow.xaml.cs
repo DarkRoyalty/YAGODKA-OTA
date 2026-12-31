@@ -289,9 +289,10 @@ public partial class MainWindow : Window
     private async void RunDiagnostics_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         if (_api is null) throw new InvalidOperationException("Connect to the OTA server before running diagnostics.");
-        DiagnosticsResult.Text = "Checking API metadata…";
+        DiagnosticsResult.Text = "Checking API metadata and database readiness…";
         var started = System.Diagnostics.Stopwatch.StartNew();
         var metadata = await _api.GetServiceMetadataAsync();
+        var databaseStatus = await _api.GetDatabaseReadinessAsync();
         started.Stop();
 
         var service = metadata.TryGetProperty("service", out var serviceValue) ? serviceValue.ToString() : "unknown";
@@ -303,6 +304,7 @@ public partial class MainWindow : Window
             : "Server clock: unavailable";
 
         DiagnosticsResult.Text = $"API reachable · {service} · API {version} · Environment: {environment}\n"
+            + $"Database: {databaseStatus}\n"
             + $"Endpoint: {_api.BaseUri.GetLeftPart(UriPartial.Authority)}\n"
             + $"Response time: {started.Elapsed.TotalMilliseconds:F0} ms · {timeStatus}";
         SetStatus($"API diagnostics completed in {started.Elapsed.TotalMilliseconds:F0} ms");
