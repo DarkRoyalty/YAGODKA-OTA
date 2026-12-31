@@ -133,12 +133,15 @@ internal static class UpdateManifestSecurity
         if (generatedAt == default || generatedAt > now.AddMinutes(5))
             throw new InvalidDataException("The update manifest timestamp is invalid or in the future.");
 
-        if (payload.TryGetProperty("rollout", out var rollout) &&
-            rollout.ValueKind == JsonValueKind.Object &&
-            rollout.TryGetProperty("status", out var rolloutStatus) &&
-            rolloutStatus.ValueKind == JsonValueKind.String &&
-            rolloutStatus.GetString() == "paused")
-            throw new InvalidOperationException("The staged rollout is paused; this update is temporarily unavailable.");
+        if (payload.TryGetProperty("rollout", out var rollout) && rollout.ValueKind == JsonValueKind.Object &&
+            rollout.TryGetProperty("status", out var rolloutStatus) && rolloutStatus.ValueKind == JsonValueKind.String)
+        {
+            var state = rolloutStatus.GetString();
+            if (state == "paused")
+                throw new InvalidOperationException("The staged rollout is paused; this update is temporarily unavailable.");
+            if (state is not ("not_started" or "completed"))
+                throw new InvalidOperationException("The staged rollout has not reached full release; this update is not yet available to the general channel.");
+        }
 
         return new VerifiedUpdateManifest(
             channelId, artifactId, releaseVersion, downloadUri,
