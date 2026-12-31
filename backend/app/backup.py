@@ -777,11 +777,12 @@ def verify_restored_system() -> dict:
         artifact_size_mismatches = 0
         artifact_hash_mismatches = 0
         artifact_signature_errors = 0
+        artifact_metadata_errors = 0
         artifact_verified = 0
         windows_builds = {key: value for key, value in builds.items() if value.artifact_kind == "windows-exe"}
         legacy_artifact_count = len(builds) - len(windows_builds)
         for build in windows_builds.values():
-            artifact = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint)
+            artifact = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint, build.package_id, build.version_name, build.version_code)
             if not artifact["available"]:
                 artifact_missing += 1
             else:
@@ -791,8 +792,11 @@ def verify_restored_system() -> dict:
                     artifact_hash_mismatches += 1
                 if artifact["authenticode_valid"] is not True or artifact["publisher_matches"] is not True:
                     artifact_signature_errors += 1
+                if artifact["product_matches"] is not True or artifact["version_matches"] is not True:
+                    artifact_metadata_errors += 1
                 if (artifact["size_matches"] and artifact["sha256_matches"]
-                        and artifact["authenticode_valid"] is True and artifact["publisher_matches"] is True):
+                        and artifact["authenticode_valid"] is True and artifact["publisher_matches"] is True
+                        and artifact["product_matches"] is True and artifact["version_matches"] is True):
                     artifact_verified += 1
         if artifact_missing:
             blockers.append("One or more registered Windows EXE artifacts are unavailable in storage.")
@@ -802,6 +806,8 @@ def verify_restored_system() -> dict:
             blockers.append("One or more stored Windows EXE artifacts do not match their registered SHA-256.")
         if artifact_signature_errors:
             blockers.append("One or more stored Windows EXE artifacts fail Authenticode or pinned-publisher verification.")
+        if artifact_metadata_errors:
+            blockers.append("One or more stored Windows EXE version resources do not match their registry metadata.")
         checks["artifact_storage"] = {
             "registered": len(windows_builds),
             "verified": artifact_verified,
@@ -810,6 +816,7 @@ def verify_restored_system() -> dict:
             "size_mismatches": artifact_size_mismatches,
             "sha256_mismatches": artifact_hash_mismatches,
             "authenticode_or_publisher_errors": artifact_signature_errors,
+            "product_or_version_metadata_errors": artifact_metadata_errors,
         }
 
         windows_publications = [item for item in publications if channels.get(item.channel_id) and channels[item.channel_id].variant == "windows-x64"]
