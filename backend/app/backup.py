@@ -279,7 +279,7 @@ def preflight_restore(path: Path) -> dict:
                         check=True, capture_output=True, text=True, timeout=60,
                     )
                     header = listing.stdout + "\n" + listing.stderr
-                    dump_match = re.search(r"Dumped from database version (\d+)\.(\d+)", header)
+                    dump_match = re.search(r"Dumped from database version:? (\d+)\.(\d+)", header) or re.search(r"Dumped by pg_dump version:? (\d+)\.(\d+)", header)
                     if dump_match:
                         dump_version = f"{dump_match.group(1)}.{dump_match.group(2)}"
                         dump_major = int(dump_match.group(1))
