@@ -990,8 +990,7 @@ def preflight_backup_restore(payload: BackupVerifyRequest, _: AdminUser = Depend
 
 @app.get("/api/v1/system/integrity")
 def get_system_integrity(_: AdminUser = Depends(current_admin)):
-    with shared_restore_lock():
-        return verify_restored_system()
+    return verify_restored_system()
 
 
 @app.get("/api/v1/backups/status")
