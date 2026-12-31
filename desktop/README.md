@@ -65,7 +65,7 @@ The desktop client never embeds database credentials, GitHub tokens, S3 keys, AP
 
 The desktop UI mirrors the backend role boundaries and keeps server-side authorization authoritative:
 
-- **Viewer** can inspect release/build data, rollout status, audit history, storage and backup archive listings. Import, publish, rollback, rollout mutation, backup verification and restore preflight controls are hidden; the corresponding action handlers also reject viewer access.
+- **Viewer** can inspect release/build data, rollout status, audit history, storage and backup archive listings, and run the non-mutating system-integrity report. Import, publish, rollback, rollout mutation, backup verification and restore preflight controls are hidden; the corresponding action handlers also reject viewer access.
 - **Admin** can operate release and rollout workflows and verify backup archives and run read-only restore preflight, but cannot manage administrator accounts.
 - **Owner** has the administrator-management page in addition to admin capabilities.
 
