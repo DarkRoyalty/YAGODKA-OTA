@@ -65,8 +65,8 @@ def _safe_object_key(value: str) -> str:
     key = value.strip().lstrip("/")
     if not key or "\\" in key or any(part in {"", ".", ".."} for part in key.split("/")):
         raise ValueError("Invalid artifact storage key")
-    if not key.lower().endswith(".apk"):
-        raise ValueError("Artifact storage key must end with .apk")
+    if not key.lower().endswith((".exe", ".apk")):
+        raise ValueError("Artifact storage key must end with an approved immutable artifact extension")
     return key
 
 
@@ -97,9 +97,10 @@ def commit_upload(temp_path: Path, storage_name: str, provider: str | None = Non
             raise
     else:
         raise FileExistsError("Immutable S3 artifact already exists")
+    content_type = "application/vnd.microsoft.portable-executable" if name.lower().endswith(".exe") else "application/vnd.android.package-archive"
     client.upload_file(
         str(temp_path), bucket, object_key,
-        ExtraArgs={"ContentType": "application/vnd.android.package-archive", "Metadata": {"immutable": "true"}},
+        ExtraArgs={"ContentType": content_type, "Metadata": {"immutable": "true"}},
     )
     return _S3_PREFIX + object_key
 
