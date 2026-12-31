@@ -52,6 +52,9 @@ def acquire_shared_restore_lock():
 
 @contextmanager
 def shared_restore_lock():
+    if not DATABASE_URL.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        yield
+        return
     connection = acquire_shared_restore_lock()
     try:
         yield
