@@ -811,8 +811,9 @@ def verify_restored_system() -> dict:
             "authenticode_or_publisher_errors": artifact_signature_errors,
         }
 
+        windows_publications = [item for item in publications if channels.get(item.channel_id) and channels[item.channel_id].variant == "windows-x64"]
         publication_errors = 0
-        for item in publications:
+        for item in windows_publications:
             channel = channels.get(item.channel_id)
             if channel is None or channel.variant != "windows-x64":
                 continue
@@ -825,16 +826,15 @@ def verify_restored_system() -> dict:
         if publication_errors:
             blockers.append("Publication history contains missing or cross-variant references.")
         checks["publication_history"] = {
-            "count": len(publications), "invalid_references": publication_errors,
+            "count": len(windows_publications), "invalid_references": publication_errors,
         }
 
+        windows_rollouts = [item for item in rollouts if channels.get(item.channel_id) and channels[item.channel_id].variant == "windows-x64"]
         rollout_errors = 0
         rollout_current_mismatches = 0
         valid_stages = {"internal": 0, "5": 5, "25": 25, "50": 50, "100": 100}
-        for item in rollouts:
+        for item in windows_rollouts:
             channel = channels.get(item.channel_id)
-            if channel is None or channel.variant != "windows-x64":
-                continue
             build = builds.get(item.build_id)
             if (channel is None or build is None or channel.variant != build.variant
                     or item.stage not in valid_stages or item.percent != valid_stages.get(item.stage)
@@ -847,7 +847,7 @@ def verify_restored_system() -> dict:
         if rollout_current_mismatches:
             warnings.append("Some non-rolled-back rollout states do not match the channel's current publication.")
         checks["rollouts"] = {
-            "count": len(rollouts), "invalid_references_or_state": rollout_errors,
+            "count": len(windows_rollouts), "invalid_references_or_state": rollout_errors,
             "publication_mismatches": rollout_current_mismatches,
         }
 
