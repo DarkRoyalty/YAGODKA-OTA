@@ -19,6 +19,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Owner-only administrator role and account enable/disable management.
 - Self-service MFA enrollment and disable.
 - Audit history, storage status, backup scheduler status, backup archive listing and integrity verification.
+- Backup recovery summary distinguishes healthy/degraded/unavailable states, checks the newest local archive's integrity, reports scheduler freshness and consecutive failures, and shows remote-vault replication metadata status without claiming a full remote read-back verification.
 - Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
 - Connection diagnostics against the existing public `/api/v1/meta` endpoint and `/health/ready`, including API version, server clock, database reachability and measured response time.
 - Artifact storage diagnostics show provider status, connectivity, verified local write capability, APK count, stored bytes, free disk space and volume utilization. For S3, the client explicitly shows write capability as unknown because a read-only bucket reachability probe cannot prove upload permissions.
