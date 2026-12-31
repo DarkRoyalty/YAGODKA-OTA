@@ -772,6 +772,7 @@ def verify_restored_system() -> dict:
         artifact_missing = 0
         artifact_size_mismatches = 0
         artifact_hash_mismatches = 0
+        artifact_verified = 0
         for build in builds.values():
             artifact = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
             if not artifact["available"]:
@@ -781,6 +782,8 @@ def verify_restored_system() -> dict:
                     artifact_size_mismatches += 1
                 if not artifact["sha256_matches"]:
                     artifact_hash_mismatches += 1
+                if artifact["size_matches"] and artifact["sha256_matches"]:
+                    artifact_verified += 1
         if artifact_missing:
             blockers.append("One or more registered APK artifacts are unavailable in storage.")
         if artifact_size_mismatches:
@@ -789,7 +792,7 @@ def verify_restored_system() -> dict:
             blockers.append("One or more stored APK artifacts do not match their registered SHA-256.")
         checks["artifact_storage"] = {
             "registered": len(builds),
-            "verified": len(builds) - artifact_missing - artifact_size_mismatches - artifact_hash_mismatches,
+            "verified": artifact_verified,
             "missing_or_unavailable": artifact_missing,
             "size_mismatches": artifact_size_mismatches,
             "sha256_mismatches": artifact_hash_mismatches,
