@@ -414,6 +414,12 @@ def backup_status() -> dict:
     else:
         local_status = "healthy"
 
+    def _retention_count(name: str, default: int) -> int:
+        try:
+            return max(0, int(os.getenv(name, str(default))))
+        except ValueError:
+            return default
+
     return {
         "overall_status": (
             "unavailable" if directory_error or remote["replication_status"] == "unavailable"
@@ -431,7 +437,7 @@ def backup_status() -> dict:
         "scheduler": {
             "last_attempt_at": scheduler.get("last_attempt_at"),
             "last_success_at": last_success,
-            "last_error": scheduler.get("last_error"),
+            "last_error_present": bool(scheduler.get("last_error")),
             "consecutive_failures": consecutive_failures,
             "next_attempt_at": scheduler.get("next_attempt_at"),
             "overdue": overdue,
@@ -440,9 +446,9 @@ def backup_status() -> dict:
             "alert_state": scheduler.get("alert_state", "not_configured"),
             "retention": {
                 "mode": "generations",
-                "daily": int(os.getenv("OTA_BACKUP_KEEP_DAILY", "7")),
-                "weekly": int(os.getenv("OTA_BACKUP_KEEP_WEEKLY", "4")),
-                "monthly": int(os.getenv("OTA_BACKUP_KEEP_MONTHLY", "12")),
+                "daily": _retention_count("OTA_BACKUP_KEEP_DAILY", 7),
+                "weekly": _retention_count("OTA_BACKUP_KEEP_WEEKLY", 4),
+                "monthly": _retention_count("OTA_BACKUP_KEEP_MONTHLY", 12),
             },
         },
     }
