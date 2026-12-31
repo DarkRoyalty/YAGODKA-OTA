@@ -74,7 +74,14 @@ Automatic update installation remains disabled. Before enabling it, a separate i
 
 Manifest metadata alone does not prove that the downloaded executable has a valid Authenticode signature. The package verifier script is a separate verification step and is not currently wired into an automatic updater.
 
-## 7. Release evidence
+## 7. CI artifact handoff
+
+- [ ] Confirm the `Windows Desktop Build` workflow completed successfully for the intended `main` commit.
+- [ ] Download the `YAGODKA-OTA-Windows-x64` artifact and confirm it contains the standalone EXE and installer.
+- [ ] Compare the artifact's source commit with the release commit; do not distribute an artifact from a different revision.
+- [ ] Treat unsigned artifacts as development/test outputs only.
+
+## 8. Release evidence
 
 Record the following with the release:
 
