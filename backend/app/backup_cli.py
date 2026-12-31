@@ -36,11 +36,17 @@ def main() -> None:
     elif args.restore:
         archive_path = Path(args.restore).resolve()
         result = verify_backup(archive_path)
+        readiness = preflight_restore(archive_path)
         with tarfile.open(archive_path, "r:") as archive:
             manifest = __import__("json").load(archive.extractfile("manifest.json"))
         if not args.apply:
             print(f"DRY RUN: archive valid; database engine={manifest['database']['engine']}; APKs={result['build_count']}. No data changed.")
-            print("To apply: stop API writes, then use --apply --confirm-restore with the explicit OTA_RESTORE_ACK environment value.")
+            print(f"Restore readiness: {readiness['status'].upper()}")
+            for item in readiness["blockers"]:
+                print(f"BLOCKER: {item}")
+            for item in readiness["warnings"]:
+                print(f"WARNING: {item}")
+            print("To apply: use the maintenance-profile restore service with --apply --confirm-restore and the explicit OTA_RESTORE_ACK environment value.")
             return
         if not args.confirm_restore:
             raise SystemExit("Refusing destructive restore without --confirm-restore")
