@@ -37,6 +37,15 @@ Publication is a separate audited action. Rollback moves a channel pointer to an
 
 The APK volume is private and is not served as a public static directory. Database schema migrations run before the API starts. GitHub source settings are passed to the API container from the root `.env` file.
 
+## API health checks
+
+- `GET /health` remains a backward-compatible process liveness response.
+- `GET /health/live` is the explicit liveness probe and does not depend on external services.
+- `GET /health/ready` checks database connectivity with a lightweight `SELECT 1`; it returns HTTP 200 only when the database is reachable and HTTP 503 otherwise. The response exposes only dependency status, not connection details or credentials.
+- Docker Compose configures the API container healthcheck against `/health/ready`, so an API process with an unavailable database is not reported as healthy.
+
+These endpoints do not replace backup verification, artifact-storage checks, or a full operational monitoring system.
+
 ## Security notes
 
 - SHA-256 identifies the exact uploaded bytes; it does not establish publisher identity.
