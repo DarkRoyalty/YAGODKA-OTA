@@ -713,58 +713,36 @@ def download_remote_backup(file_name: str, destination: Path) -> Path:
 
 
 def restore_backup(path: Path) -> dict:
-    """Restore immutable APKs first, then replace PostgreSQL after a fresh safety backup."""
+    """Restore immutable APKs and PostgreSQL while excluding concurrent API writes."""
     path = path.resolve()
     report = verify_backup(path)
-    with tarfile.open(path, "r:") as archive:
-        manifest, members = _validated_manifest(archive)
-        if manifest["database"]["engine"] != "postgresql":
-            raise RuntimeError("Automated restore currently supports PostgreSQL backups only")
-        from app.upload_storage import _decode_storage_key, _s3_client, storage_root
-        artifact_map = {entry["build_id"]: entry for entry in manifest["artifacts"]}
-        for item in manifest["build_registry"]:
-            entry = artifact_map.get(item["id"])
-            if entry is None:
-                raise RuntimeError(f'Missing artifact manifest entry for {item["id"]}')
-            source = archive.extractfile(members[entry["path"]])
-            provider, key = _decode_storage_key(item["storage_key"])
-            if source is None:
-                raise RuntimeError(f'Missing artifact bytes for {item["id"]}')
-            digest = hashlib.sha256()
-            size = 0
-            if provider == "local":
-                root = storage_root().resolve()
-                target = (root / key).resolve()
-                target.relative_to(root)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                fd, temp_name = tempfile.mkstemp(prefix=".restore-", suffix=".part", dir=target.parent)
-                try:
-                    with os.fdopen(fd, "wb") as output:
-                        while chunk := source.read(CHUNK):
-                            output.write(chunk)
-                            digest.update(chunk)
-                            size += len(chunk)
-                    if digest.hexdigest() != item["sha256"] or size != item["size_bytes"]:
-                        raise RuntimeError(f'Artifact checksum mismatch during restore: {item["id"]}')
-                    if target.exists():
-                        existing_hash, existing_size = _sha_file(target)
-                        if existing_hash != item["sha256"] or existing_size != item["size_bytes"]:
-                            raise RuntimeError(f'Existing local artifact conflicts with restore: {item["id"]}')
-                    else:
-                        os.link(temp_name, target)
-                finally:
-                    Path(temp_name).unlink(missing_ok=True)
-                    source.close()
-            else:
-                client, bucket = _s3_client()
-                try:
-                    head = client.head_object(Bucket=bucket, Key=key)
-                except Exception as exc:
-                    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
-                    if code not in {"404", "NoSuchKey", "NotFound"}:
-                        source.close()
-                        raise
-                    fd, temp_name = tempfile.mkstemp(prefix="ota-restore-", suffix=".apk")
+    with exclusive_restore_lock():
+        readiness = preflight_restore(path)
+        if readiness["status"] == "blocked":
+            raise RuntimeError("Restore preflight blocked: " + "; ".join(readiness["blockers"]))
+        safety_backup = create_backup()
+        with tarfile.open(path, "r:") as archive:
+            manifest, members = _validated_manifest(archive)
+            if manifest["database"]["engine"] != "postgresql":
+                raise RuntimeError("Automated restore currently supports PostgreSQL backups only")
+            from app.upload_storage import _decode_storage_key, _s3_client, storage_root
+            artifact_map = {entry["build_id"]: entry for entry in manifest["artifacts"]}
+            for item in manifest["build_registry"]:
+                entry = artifact_map.get(item["id"])
+                if entry is None:
+                    raise RuntimeError(f'Missing artifact manifest entry for {item["id"]}')
+                source = archive.extractfile(members[entry["path"]])
+                provider, key = _decode_storage_key(item["storage_key"])
+                if source is None:
+                    raise RuntimeError(f'Missing artifact bytes for {item["id"]}')
+                digest = hashlib.sha256()
+                size = 0
+                if provider == "local":
+                    root = storage_root().resolve()
+                    target = (root / key).resolve()
+                    target.relative_to(root)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    fd, temp_name = tempfile.mkstemp(prefix=".restore-", suffix=".part", dir=target.parent)
                     try:
                         with os.fdopen(fd, "wb") as output:
                             while chunk := source.read(CHUNK):
@@ -773,41 +751,82 @@ def restore_backup(path: Path) -> dict:
                                 size += len(chunk)
                         if digest.hexdigest() != item["sha256"] or size != item["size_bytes"]:
                             raise RuntimeError(f'Artifact checksum mismatch during restore: {item["id"]}')
-                        client.upload_file(temp_name, bucket, key, ExtraArgs={"ContentType":"application/vnd.android.package-archive","Metadata":{"sha256":item["sha256"],"immutable":"true"}})
+                        if target.exists():
+                            existing_hash, existing_size = _sha_file(target)
+                            if existing_hash != item["sha256"] or existing_size != item["size_bytes"]:
+                                raise RuntimeError(f'Existing local artifact conflicts with restore: {item["id"]}')
+                        else:
+                            os.link(temp_name, target)
                     finally:
                         Path(temp_name).unlink(missing_ok=True)
                         source.close()
                 else:
-                    source.close()
-                    if int(head.get("ContentLength", -1)) != item["size_bytes"]:
-                        raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
-                    existing = client.get_object(Bucket=bucket, Key=key)
-                    existing_digest = hashlib.sha256()
-                    existing_size = 0
+                    client, bucket = _s3_client()
                     try:
-                        while chunk := existing["Body"].read(CHUNK):
-                            existing_digest.update(chunk)
-                            existing_size += len(chunk)
-                    finally:
-                        existing["Body"].close()
-                    if existing_size != item["size_bytes"] or existing_digest.hexdigest() != item["sha256"]:
-                        raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
-        safety_backup = create_backup()
-        with tempfile.TemporaryDirectory(prefix="ota-db-restore-") as temp_name:
-            dump_path = Path(temp_name) / "database.dump"
-            stream = archive.extractfile(members["database.dump"])
-            with dump_path.open("xb") as output:
-                shutil.copyfileobj(stream, output, CHUNK)
-            parsed = urlparse(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1))
-            env = os.environ.copy()
-            if parsed.password:
-                env["PGPASSWORD"] = unquote(parsed.password)
-            command = [
-                os.getenv("OTA_PG_RESTORE_PATH", "pg_restore"),
-                "--clean", "--if-exists", "--no-owner", "--no-acl", "--exit-on-error", "--single-transaction",
-                "--host", parsed.hostname or "localhost", "--port", str(parsed.port or 5432),
-                "--username", unquote(parsed.username or ""), "--dbname", (parsed.path or "/").lstrip("/"),
-                str(dump_path),
-            ]
-            subprocess.run(command, env=env, check=True, stdout=subprocess.DEVNULL)
+                        head = client.head_object(Bucket=bucket, Key=key)
+                    except Exception as exc:
+                        code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+                        if code not in {"404", "NoSuchKey", "NotFound"}:
+                            source.close()
+                            raise
+                        fd, temp_name = tempfile.mkstemp(prefix="ota-restore-", suffix=".apk")
+                        try:
+                            with os.fdopen(fd, "wb") as output:
+                                while chunk := source.read(CHUNK):
+                                    output.write(chunk)
+                                    digest.update(chunk)
+                                    size += len(chunk)
+                            if digest.hexdigest() != item["sha256"] or size != item["size_bytes"]:
+                                raise RuntimeError(f'Artifact checksum mismatch during restore: {item["id"]}')
+                            client.upload_file(temp_name, bucket, key, ExtraArgs={"ContentType":"application/vnd.android.package-archive","Metadata":{"sha256":item["sha256"],"immutable":"true"}})
+                        finally:
+                            Path(temp_name).unlink(missing_ok=True)
+                            source.close()
+                    else:
+                        source.close()
+                        if int(head.get("ContentLength", -1)) != item["size_bytes"]:
+                            raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
+                        existing = client.get_object(Bucket=bucket, Key=key)
+                        existing_digest = hashlib.sha256()
+                        existing_size = 0
+                        try:
+                            while chunk := existing["Body"].read(CHUNK):
+                                existing_digest.update(chunk)
+                                existing_size += len(chunk)
+                        finally:
+                            existing["Body"].close()
+                        if existing_size != item["size_bytes"] or existing_digest.hexdigest() != item["sha256"]:
+                            raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
+            with tempfile.TemporaryDirectory(prefix="ota-db-restore-") as temp_name:
+                dump_path = Path(temp_name) / "database.dump"
+                stream = archive.extractfile(members["database.dump"])
+                with dump_path.open("xb") as output:
+                    shutil.copyfileobj(stream, output, CHUNK)
+                parsed = urlparse(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1))
+                env = os.environ.copy()
+                if parsed.password:
+                    env["PGPASSWORD"] = unquote(parsed.password)
+                command = [
+                    os.getenv("OTA_PG_RESTORE_PATH", "pg_restore"),
+                    "--clean", "--if-exists", "--no-owner", "--no-acl", "--exit-on-error", "--single-transaction",
+                    "--host", parsed.hostname or "localhost", "--port", str(parsed.port or 5432),
+                    "--username", unquote(parsed.username or ""), "--dbname", (parsed.path or "/").lstrip("/"),
+                    str(dump_path),
+                ]
+                subprocess.run(command, env=env, check=True, stdout=subprocess.DEVNULL)
+    
+        with SessionLocal() as session:
+            restored_builds = {item.id: item for item in session.scalars(select(Build)).all()}
+            expected_builds = {item["id"]: item for item in manifest["build_registry"]}
+            if set(restored_builds) != set(expected_builds):
+                raise RuntimeError("Restored database build registry does not match the selected archive")
+            for build_id, expected in expected_builds.items():
+                actual = restored_builds[build_id]
+                if (actual.storage_key != expected["storage_key"]
+                    or actual.size_bytes != expected["size_bytes"]
+                    or actual.sha256 != expected["sha256"]
+                    or actual.package_id != expected["package_id"]
+                    or actual.version_name != expected["version_name"]
+                    or actual.version_code != expected["version_code"]):
+                    raise RuntimeError("Restored database artifact metadata failed post-restore verification")
     return {"restored": True, "build_count": report["build_count"], "safety_backup": safety_backup.name}
