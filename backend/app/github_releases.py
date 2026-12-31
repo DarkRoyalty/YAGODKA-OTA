@@ -134,7 +134,7 @@ def download_release_asset(asset_id: int, destination, max_bytes: int) -> tuple[
             metadata = json.loads(response.read(256 * 1024))
         if not isinstance(metadata, dict):
             raise GitHubIntegrationError("GitHub returned invalid asset metadata")
-        filename = Path(unquote(str(metadata.get("name", ""))).replace("\\\\", "/")).name
+        filename = Path(unquote(str(metadata.get("name", ""))).replace("\\", "/")).name
         expected_size = metadata.get("size")
         if not filename.lower().endswith(".exe"):
             raise GitHubIntegrationError("Selected GitHub asset is not a Windows EXE file")
