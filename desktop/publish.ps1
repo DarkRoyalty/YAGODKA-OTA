@@ -13,7 +13,11 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw ".NET 10 SDK is required. Install it from https://dotnet.microsoft.com/download/dotnet/10.0"
 }
 
-dotnet publish $project -c $Configuration -r $Runtime --self-contained true -p:PublishSingleFile=true -o $output
+$manifestKeyId = if ($env:OTA_MANIFEST_KEY_ID) { $env:OTA_MANIFEST_KEY_ID } else { "primary" }
+$manifestPublicKey = if ($env:OTA_MANIFEST_PUBLIC_KEY_B64) { $env:OTA_MANIFEST_PUBLIC_KEY_B64 } else { "" }
+$publisherThumbprint = if ($env:OTA_WINDOWS_PUBLISHER_THUMBPRINT) { $env:OTA_WINDOWS_PUBLISHER_THUMBPRINT } else { "" }
+
+dotnet publish $project -c $Configuration -r $Runtime --self-contained true -p:PublishSingleFile=true "-p:OtaManifestKeyId=$manifestKeyId" "-p:OtaManifestPublicKeyBase64=$manifestPublicKey" "-p:OtaPublisherThumbprint=$publisherThumbprint" -o $output
 if ($LASTEXITCODE -ne 0) {
     throw "Desktop publish failed with exit code $LASTEXITCODE"
 }
