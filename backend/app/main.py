@@ -26,7 +26,7 @@ from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secr
 from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
-from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup
+from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup, verify_restored_system
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -986,6 +986,12 @@ def preflight_backup_restore(payload: BackupVerifyRequest, _: AdminUser = Depend
         raise
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Restore preflight could not inspect the selected archive") from exc
+
+
+@app.get("/api/v1/system/integrity")
+def get_system_integrity(_: AdminUser = Depends(current_admin)):
+    with shared_restore_lock():
+        return verify_restored_system()
 
 
 @app.get("/api/v1/backups/status")
