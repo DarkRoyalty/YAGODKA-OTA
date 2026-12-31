@@ -25,7 +25,7 @@ from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secr
 from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
-from app.backup import BACKUP_DIR, backup_status, verify_backup
+from app.backup import BACKUP_DIR, backup_status, preflight_restore, verify_backup
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -947,6 +947,23 @@ def verify_backup_archive(payload: BackupVerifyRequest, _: AdminUser = Depends(r
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Backup archive verification failed") from exc
     return {"filename": filename, "verified": True, **result}
+
+
+
+@app.post("/api/v1/backups/preflight")
+def preflight_backup_restore(payload: BackupVerifyRequest, _: AdminUser = Depends(require_admin)):
+    filename = payload.filename
+    if Path(filename).name != filename or not filename.startswith("yagodka-ota-") or not filename.endswith(".tar"):
+        raise HTTPException(status_code=422, detail="Invalid backup archive name")
+    archive = BACKUP_DIR / filename
+    try:
+        if archive.is_symlink() or not archive.is_file() or archive.resolve().parent != BACKUP_DIR.resolve():
+            raise HTTPException(status_code=404, detail="Backup archive not found")
+        return {"filename": filename, **preflight_restore(archive)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Restore preflight could not inspect the selected archive") from exc
 
 
 @app.get("/api/v1/backups/status")
