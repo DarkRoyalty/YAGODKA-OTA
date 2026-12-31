@@ -413,7 +413,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, build_id)
     if build is None or build.artifact_kind != "windows-exe":
         raise HTTPException(status_code=404, detail="Windows EXE artifact not found")
-    integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+    integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint)
     if (not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]
             or integrity["authenticode_valid"] is not True or integrity["publisher_matches"] is not True):
         raise HTTPException(status_code=503, detail="Windows EXE failed storage or Authenticode integrity verification")
@@ -530,7 +530,7 @@ def release_readiness(
     checks["publisher_pin_configured"] = len(expected_thumbprint) == 40
     checks["publisher_matches"] = checks["publisher_pin_configured"] and build.publisher_thumbprint == expected_thumbprint
 
-    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint)
     checks["artifact_present"] = artifact_check["available"]
     checks["artifact_size_matches"] = artifact_check["available"] and artifact_check["size_matches"]
     checks["artifact_sha256_matches"] = artifact_check["available"] and artifact_check["sha256_matches"]
