@@ -314,6 +314,9 @@ public sealed class OtaApiClient : IDisposable
     public async Task<JsonElement> VerifyBackupAsync(string filename, CancellationToken ct = default) =>
         await PostJsonAsync("api/v1/backups/verify", new { filename }, ct);
 
+    public async Task<JsonElement> PreflightBackupRestoreAsync(string filename, CancellationToken ct = default) =>
+        await PostJsonAsync("api/v1/backups/preflight", new { filename }, ct);
+
     public async Task<JsonElement> EnrollMfaAsync(CancellationToken ct = default) =>
         await PostJsonAsync("api/v1/auth/mfa/enroll", new { }, ct);
 
