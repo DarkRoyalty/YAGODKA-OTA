@@ -16,9 +16,13 @@
     <RootNamespace>Yagodka.Ota.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
     <AssemblyMetadata Include="OtaManifestKeyId" Value="$(OtaManifestKeyId)" />
     <AssemblyMetadata Include="OtaManifestPublicKeyBase64" Value="$(OtaManifestPublicKeyBase64)" />
     <AssemblyMetadata Include="OtaPublisherThumbprint" Value="$(OtaPublisherThumbprint)" />
+  </ItemGroup>
+  <PropertyGroup>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
