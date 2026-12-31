@@ -35,27 +35,30 @@ def main() -> None:
         for item in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar")):
             print(f"{item.name}\t{item.stat().st_size} bytes")
     elif args.preflight:
-        print(preflight_restore(Path(args.preflight)))
+        with shared_restore_lock():
+            readiness = preflight_restore(Path(args.preflight))
+        print(readiness)
     elif args.restore:
         archive_path = Path(args.restore).resolve()
-        result = verify_backup(archive_path)
-        readiness = preflight_restore(archive_path)
-        with tarfile.open(archive_path, "r:") as archive:
-            manifest = __import__("json").load(archive.extractfile("manifest.json"))
-        if not args.apply:
-            print(f"DRY RUN: archive valid; database engine={manifest['database']['engine']}; APKs={result['build_count']}. No data changed.")
-            print(f"Restore readiness: {readiness['status'].upper()}")
-            for item in readiness["blockers"]:
-                print(f"BLOCKER: {item}")
-            for item in readiness["warnings"]:
-                print(f"WARNING: {item}")
-            print("To apply: use the maintenance-profile restore service with --apply --confirm-restore and the explicit OTA_RESTORE_ACK environment value.")
+        if args.apply:
+            if not args.confirm_restore:
+                raise SystemExit("Refusing destructive restore without --confirm-restore")
+            if os.getenv("OTA_RESTORE_ACK") != "I_UNDERSTAND_DATABASE_REPLACEMENT":
+                raise SystemExit("Set OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT for the restore process")
+            print(restore_backup(archive_path))
             return
-        if not args.confirm_restore:
-            raise SystemExit("Refusing destructive restore without --confirm-restore")
-        if os.getenv("OTA_RESTORE_ACK") != "I_UNDERSTAND_DATABASE_REPLACEMENT":
-            raise SystemExit("Set OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT for the restore process")
-        print(restore_backup(archive_path))
+        with shared_restore_lock():
+            result = verify_backup(archive_path)
+            readiness = preflight_restore(archive_path)
+            with tarfile.open(archive_path, "r:") as archive:
+                manifest = __import__("json").load(archive.extractfile("manifest.json"))
+        print(f"DRY RUN: archive valid; database engine={manifest['database']['engine']}; APKs={result['build_count']}. No data changed.")
+        print(f"Restore readiness: {readiness['status'].upper()}")
+        for item in readiness["blockers"]:
+            print(f"BLOCKER: {item}")
+        for item in readiness["warnings"]:
+            print(f"WARNING: {item}")
+        print("To apply: use the maintenance-profile restore service with --apply --confirm-restore and the explicit OTA_RESTORE_ACK environment value.")
     elif args.download_remote:
         if not args.destination:
             raise SystemExit("--destination is required with --download-remote")
