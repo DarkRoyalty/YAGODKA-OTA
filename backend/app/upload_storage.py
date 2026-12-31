@@ -265,7 +265,7 @@ def verify_artifact(
     except Exception:
         return {
             "available": False, "size_matches": False, "sha256_matches": False,
-            "authenticode_valid": False, "publisher_matches": False, "actual_size_bytes": None,
+            "authenticode_valid": False, "publisher_matches": False, "product_matches": False, "version_matches": False, "actual_size_bytes": None,
         }
     finally:
         if stream is not None:
