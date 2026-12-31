@@ -848,8 +848,9 @@ def verify_restored_system() -> dict:
         active_sessions = 0
         invalid_sessions = 0
         sessions_for_disabled_users = 0
+        users_by_id = {item.id: item for item in users}
         for item in sessions:
-            user = next((candidate for candidate in users if candidate.id == item.admin_user_id), None)
+            user = users_by_id.get(item.admin_user_id)
             expires = item.expires_at
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=timezone.utc)
@@ -1031,4 +1032,10 @@ def restore_backup(path: Path) -> dict:
                     or actual.version_name != expected["version_name"]
                     or actual.version_code != expected["version_code"]):
                     raise RuntimeError("Restored database artifact metadata failed post-restore verification")
-    return {"restored": True, "build_count": report["build_count"], "safety_backup": safety_backup.name}
+        system_integrity = verify_restored_system()
+    return {
+        "restored": True,
+        "build_count": report["build_count"],
+        "safety_backup": safety_backup.name,
+        "system_integrity": system_integrity,
+    }
