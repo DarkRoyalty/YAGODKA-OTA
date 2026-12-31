@@ -41,10 +41,10 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="YAGODKA OTA API", version="0.5.0",
               description="Release control API for YAGODKA NEXT Android applications.")
 @app.middleware("http")
-async def coordinate_writes_with_restore(request: Request, call_next):
-    mutating = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+async def coordinate_api_traffic_with_restore(request: Request, call_next):
+    coordinated = request.method != "OPTIONS" and request.url.path != "/health/live"
     postgres = DATABASE_URL.startswith(("postgresql://", "postgresql+psycopg://", "postgres://"))
-    if not mutating or not postgres:
+    if not coordinated or not postgres:
         return await call_next(request)
     try:
         lock_connection = await run_in_threadpool(acquire_shared_restore_lock)
