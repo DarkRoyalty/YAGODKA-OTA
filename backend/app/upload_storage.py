@@ -10,7 +10,7 @@ _S3_PREFIX = "s3:"
 
 
 def storage_root() -> Path:
-    root = Path(os.getenv("APK_STORAGE_DIR", "./private-apk-storage")).resolve()
+    root = Path(os.getenv("OTA_ARTIFACT_STORAGE_DIR", os.getenv("APK_STORAGE_DIR", "./private-artifact-storage"))).resolve()
     root.mkdir(parents=True, exist_ok=True)
     return root
 
