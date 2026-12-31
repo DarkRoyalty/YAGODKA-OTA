@@ -365,6 +365,8 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     if channel.current_build_id is None:
         raise HTTPException(status_code=404, detail="No build is published to this channel")
     build = db.get(Build, channel.current_build_id)
@@ -468,6 +470,8 @@ def publish_build(channel_id: str, payload: PublishRequest,
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     build = db.get(Build, payload.build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Build artifact not found")
@@ -509,6 +513,8 @@ def release_readiness(
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     build = db.get(Build, build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Build artifact not found")
@@ -568,6 +574,8 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     if channel.current_build_id is None:
         raise HTTPException(status_code=409, detail="Channel has no published build")
     latest = db.query(Publication).filter(
@@ -636,6 +644,8 @@ def get_channel_rollout(channel_id: str, _: AdminUser = Depends(current_admin), 
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     return rollout_response(db.get(RolloutState, channel.id), channel)
 
 
@@ -646,6 +656,8 @@ def start_channel_rollout(channel_id: str, payload: PublishRequest,
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     if not channel.current_build_id or channel.current_build_id != payload.build_id:
         raise HTTPException(status_code=409, detail="Publish the selected artifact before starting rollout")
     readiness = release_readiness(channel_id, payload.build_id, user, db)
@@ -674,8 +686,8 @@ def advance_channel_rollout(channel_id: str, user: AdminUser = Depends(require_a
                             db: Session = Depends(get_db)):
     require_healthy_release_registry()
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
-    if channel is None or state is None:
-        raise HTTPException(status_code=404, detail="Rollout not found")
+    if channel is None or state is None or channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows rollout not found")
     if state.status != "active":
         raise HTTPException(status_code=409, detail="Only an active rollout can advance")
     if channel.current_build_id != state.build_id:
@@ -774,7 +786,7 @@ def record_rollout_telemetry(payload: RolloutTelemetryRequest, request: Request,
     if build is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
     channel = db.get(ChannelRecord, payload.channel_id)
-    if channel is None or channel.current_build_id != build.id or channel.variant != build.variant:
+    if channel is None or channel.variant != "windows-x64" or channel.current_build_id != build.id or channel.variant != build.variant:
         raise HTTPException(status_code=409, detail="Artifact is not currently published to this channel")
     install_hash = hmac.new(secret.encode("utf-8"), str(install_uuid).encode("ascii"), hashlib.sha256).hexdigest()
     event = RolloutTelemetry(
@@ -820,6 +832,8 @@ def get_rollout_metrics(channel_id: str, _: AdminUser = Depends(current_admin),
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
+    if channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows release channel not found")
     state = db.get(RolloutState, channel_id)
     if state is None:
         return {"channel_id": channel_id, "artifact_id": None, "downloaded": 0,
