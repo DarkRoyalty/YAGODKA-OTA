@@ -24,6 +24,10 @@ jobs:
         run: choco install innosetup --yes --no-progress
       - name: Build Windows x64 executable and per-user installer
         shell: pwsh
+        env:
+          YAGODKA_CODESIGN_PFX_BASE64: ${{ secrets.YAGODKA_CODESIGN_PFX_BASE64 }}
+          YAGODKA_CODESIGN_PFX_PASSWORD: ${{ secrets.YAGODKA_CODESIGN_PFX_PASSWORD }}
+          YAGODKA_CODESIGN_CERT_THUMBPRINT: ${{ secrets.YAGODKA_CODESIGN_CERT_THUMBPRINT }}
         run: ./desktop/build-installer.ps1
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
