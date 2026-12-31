@@ -1,4 +1,4 @@
-"""Consistent, streaming backup archive for the OTA registry and immutable APKs."""
+"""Consistent, streaming backup archive for the OTA registry and immutable Windows artifacts."""
 from __future__ import annotations
 
 import hashlib
@@ -159,6 +159,7 @@ def create_backup() -> Path:
                         "variant": b.variant, "package_id": b.package_id, "file_name": b.file_name,
                         "storage_key": b.storage_key, "size_bytes": b.size_bytes, "sha256": b.sha256,
                         "signing_certificate_sha256": b.signing_certificate_sha256,
+                        "artifact_kind": b.artifact_kind, "publisher_thumbprint": b.publisher_thumbprint,
                         "created_at": b.created_at.isoformat(),
                     } for b in builds
                 ]
@@ -180,7 +181,8 @@ def create_backup() -> Path:
         artifacts_dir.mkdir()
         for build in snapshot:
             provider, source, source_size = open_artifact(build["storage_key"])
-            target = artifacts_dir / f'{build["id"]}.apk'
+            artifact_extension = "exe" if build.get("artifact_kind") == "windows-exe" else "apk"
+            target = artifacts_dir / f'{build["id"]}.{artifact_extension}'
             digest = hashlib.sha256()
             written = 0
             try:
@@ -202,7 +204,7 @@ def create_backup() -> Path:
             actual_hash = digest.hexdigest()
             if written != build["size_bytes"] or actual_hash != build["sha256"]:
                 raise RuntimeError(f'Artifact integrity mismatch: {build["id"]}')
-            artifact_entries.append({"build_id": build["id"], "path": f'artifacts/{build["id"]}.apk', "size_bytes": written, "sha256": actual_hash})
+            artifact_entries.append({"build_id": build["id"], "path": f'artifacts/{build["id"]}.{artifact_extension}', "size_bytes": written, "sha256": actual_hash})
         manifest = {
             "format": "yagodka-ota-backup-v1",
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -262,7 +264,8 @@ def _validated_manifest(archive: tarfile.TarFile) -> tuple[dict, dict[str, tarfi
             raise RuntimeError("Backup artifact descriptor is invalid")
         build_id = entry.get("build_id")
         item = registry_by_id.get(build_id)
-        expected_path = f"artifacts/{build_id}.apk" if isinstance(build_id, str) else ""
+        artifact_extension = "exe" if isinstance(item, dict) and item.get("artifact_kind") == "windows-exe" else "apk"
+        expected_path = f"artifacts/{build_id}.{artifact_extension}" if isinstance(build_id, str) else ""
         if item is None or build_id in seen_ids or entry.get("path") != expected_path:
             raise RuntimeError("Backup artifact does not match registry")
         if entry.get("sha256") != item.get("sha256") or entry.get("size_bytes") != item.get("size_bytes"):
@@ -385,7 +388,7 @@ def preflight_restore(path: Path) -> dict:
                 provider, key = _decode_storage_key(item["storage_key"])
                 storage_providers.add(provider)
                 if provider == "local":
-                    root = Path(os.getenv("APK_STORAGE_DIR", "./private-apk-storage")).resolve()
+                    root = Path(os.getenv("OTA_ARTIFACT_STORAGE_DIR", os.getenv("APK_STORAGE_DIR", "./private-artifact-storage"))).resolve()
                     if not local_storage_checked:
                         ancestor = root
                         while not ancestor.exists() and ancestor.parent != ancestor:
@@ -440,7 +443,7 @@ def preflight_restore(path: Path) -> dict:
                 break
 
         if artifact_counts["missing_will_be_restored"]:
-            warnings.append("Some immutable APK objects are missing and would need to be restored before database replacement.")
+            warnings.append("Some immutable release artifacts are missing and would need to be restored before database replacement.")
             if "s3" in storage_providers:
                 warnings.append("S3 read access was inspected, but write permission cannot be confirmed without modifying the remote bucket.")
         if target_database_status != "reachable":
@@ -936,7 +939,7 @@ def verify_restored_system() -> dict:
 
 
 def restore_backup(path: Path) -> dict:
-    """Restore immutable APKs and PostgreSQL while excluding concurrent API writes."""
+    """Restore immutable release artifacts and PostgreSQL while excluding concurrent API writes."""
     path = path.resolve()
     with exclusive_restore_lock():
         report = verify_backup(path)
@@ -992,7 +995,7 @@ def restore_backup(path: Path) -> dict:
                         if code not in {"404", "NoSuchKey", "NotFound"}:
                             source.close()
                             raise
-                        fd, temp_name = tempfile.mkstemp(prefix="ota-restore-", suffix=".apk")
+                        fd, temp_name = tempfile.mkstemp(prefix="ota-restore-", suffix=".exe" if item.get("artifact_kind") == "windows-exe" else ".apk")
                         try:
                             with os.fdopen(fd, "wb") as output:
                                 while chunk := source.read(CHUNK):
@@ -1005,7 +1008,7 @@ def restore_backup(path: Path) -> dict:
                                 with open(temp_name, "rb") as artifact_stream:
                                     client.put_object(
                                         Bucket=bucket, Key=key, Body=artifact_stream, ContentLength=size,
-                                        ContentType="application/vnd.android.package-archive",
+                                        ContentType="application/vnd.microsoft.portable-executable" if item.get("artifact_kind") == "windows-exe" else "application/vnd.android.package-archive",
                                         Metadata={"sha256": item["sha256"], "immutable": "true"},
                                         IfNoneMatch="*",
                                     )
@@ -1072,7 +1075,9 @@ def restore_backup(path: Path) -> dict:
                     or actual.sha256 != expected["sha256"]
                     or actual.package_id != expected["package_id"]
                     or actual.version_name != expected["version_name"]
-                    or actual.version_code != expected["version_code"]):
+                    or actual.version_code != expected["version_code"]
+                    or actual.artifact_kind != expected.get("artifact_kind", "android-apk")
+                    or actual.publisher_thumbprint != expected.get("publisher_thumbprint")):
                     raise RuntimeError("Restored database artifact metadata failed post-restore verification")
         system_integrity = verify_restored_system()
     return {
