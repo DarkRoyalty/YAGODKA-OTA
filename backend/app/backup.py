@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text
 
 from app.database import DATABASE_URL, SessionLocal, engine
 from app.models import (AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState, RolloutTelemetry)
@@ -736,10 +736,7 @@ def verify_restored_system() -> dict:
         channels = {item.id: item for item in session.scalars(select(ChannelRecord)).all()}
         publications = session.scalars(select(Publication)).all()
         rollouts = session.scalars(select(RolloutState)).all()
-        telemetry = session.scalars(select(RolloutTelemetry)).all()
         users = session.scalars(select(AdminUser)).all()
-        sessions = session.scalars(select(AdminSession)).all()
-        audit_events = session.scalars(select(AuditEvent)).all()
 
         required_channels = {
             "stable-akane": ("stable", "akane"),
@@ -808,16 +805,20 @@ def verify_restored_system() -> dict:
             "publication_mismatches": rollout_current_mismatches,
         }
 
-        telemetry_errors = sum(
-            1 for item in telemetry
-            if item.channel_id not in channels or item.artifact_id not in builds
-            or (item.channel_id in channels and item.artifact_id in builds
-                and channels[item.channel_id].variant != builds[item.artifact_id].variant)
-            or item.event not in {"downloaded", "installed", "failed"}
-        )
+        telemetry_count = session.scalar(select(func.count()).select_from(RolloutTelemetry)) or 0
+        telemetry_errors = session.scalar(
+            select(func.count()).select_from(RolloutTelemetry)
+            .outerjoin(ChannelRecord, RolloutTelemetry.channel_id == ChannelRecord.id)
+            .outerjoin(Build, RolloutTelemetry.artifact_id == Build.id)
+            .where(or_(
+                ChannelRecord.id.is_(None), Build.id.is_(None),
+                ChannelRecord.variant != Build.variant,
+                RolloutTelemetry.event.notin_(("downloaded", "installed", "failed")),
+            ))
+        ) or 0
         if telemetry_errors:
             warnings.append("Rollout telemetry contains invalid or dangling references.")
-        checks["rollout_telemetry"] = {"count": len(telemetry), "invalid_references_or_events": telemetry_errors}
+        checks["rollout_telemetry"] = {"count": telemetry_count, "invalid_references_or_events": telemetry_errors}
 
         enabled_owners = sum(1 for item in users if item.role == "owner" and not item.disabled)
         invalid_users = sum(1 for item in users if item.role not in {"owner", "admin", "viewer"} or not item.password_hash)
@@ -845,44 +846,43 @@ def verify_restored_system() -> dict:
             "mfa_pending": mfa_pending, "mfa_secrets_unreadable": mfa_unreadable,
         }
 
-        active_sessions = 0
-        invalid_sessions = 0
-        sessions_for_disabled_users = 0
-        users_by_id = {item.id: item for item in users}
-        for item in sessions:
-            user = users_by_id.get(item.admin_user_id)
-            expires = item.expires_at
-            if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
-            if item.revoked_at is None and expires > now:
-                active_sessions += 1
-                if user is None:
-                    invalid_sessions += 1
-                elif user.disabled:
-                    sessions_for_disabled_users += 1
+        active_session_filter = (AdminSession.revoked_at.is_(None), AdminSession.expires_at > now)
+        session_count = session.scalar(select(func.count()).select_from(AdminSession)) or 0
+        active_sessions = session.scalar(
+            select(func.count()).select_from(AdminSession).where(*active_session_filter)
+        ) or 0
+        invalid_sessions = session.scalar(
+            select(func.count()).select_from(AdminSession)
+            .outerjoin(AdminUser, AdminSession.admin_user_id == AdminUser.id)
+            .where(*active_session_filter, AdminUser.id.is_(None))
+        ) or 0
+        sessions_for_disabled_users = session.scalar(
+            select(func.count()).select_from(AdminSession)
+            .join(AdminUser, AdminSession.admin_user_id == AdminUser.id)
+            .where(*active_session_filter, AdminUser.disabled.is_(True))
+        ) or 0
         if invalid_sessions:
             blockers.append("Active administrator sessions reference missing accounts.")
         if sessions_for_disabled_users:
             warnings.append("Active sessions exist for disabled administrator accounts; review session revocation.")
         checks["sessions"] = {
-            "count": len(sessions), "active": active_sessions,
+            "count": session_count, "active": active_sessions,
             "invalid_active_references": invalid_sessions,
             "active_for_disabled_users": sessions_for_disabled_users,
         }
 
-        malformed_audit = sum(
-            1 for item in audit_events
-            if not item.actor or not item.action or not item.target_type or not item.target_id
-        )
+        audit_count = session.scalar(select(func.count()).select_from(AuditEvent)) or 0
+        malformed_audit = session.scalar(
+            select(func.count()).select_from(AuditEvent).where(or_(
+                AuditEvent.actor == "", AuditEvent.action == "",
+                AuditEvent.target_type == "", AuditEvent.target_id == "",
+            ))
+        ) or 0
+        latest_audit = session.scalar(select(func.max(AuditEvent.created_at)))
         if malformed_audit:
             warnings.append("Audit history contains entries with incomplete identifying fields.")
-        latest_audit = max(
-            (item.created_at.replace(tzinfo=timezone.utc) if item.created_at.tzinfo is None else item.created_at
-             for item in audit_events),
-            default=None,
-        )
         checks["audit_history"] = {
-            "count": len(audit_events), "incomplete_entries": malformed_audit,
+            "count": audit_count, "incomplete_entries": malformed_audit,
             "latest_event_at": latest_audit.isoformat() if latest_audit else None,
         }
 
