@@ -441,6 +441,8 @@ def preflight_restore(path: Path) -> dict:
 
         if artifact_counts["missing_will_be_restored"]:
             warnings.append("Some immutable APK objects are missing and would need to be restored before database replacement.")
+            if "s3" in storage_providers:
+                warnings.append("S3 read access was inspected, but write permission cannot be confirmed without modifying the remote bucket.")
         if target_database_status != "reachable":
             blockers.append("Target database readiness could not be confirmed.")
         status = "blocked" if blockers else "warning" if warnings else "ready"
