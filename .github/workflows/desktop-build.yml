@@ -25,6 +25,7 @@ jobs:
       - name: Build Windows x64 executable and per-user installer
         shell: pwsh
         env:
+          OTA_BUILD_VERSION: ${{ vars.OTA_BUILD_VERSION }}
           YAGODKA_CODESIGN_PFX_BASE64: ${{ secrets.YAGODKA_CODESIGN_PFX_BASE64 }}
           YAGODKA_CODESIGN_PFX_PASSWORD: ${{ secrets.YAGODKA_CODESIGN_PFX_PASSWORD }}
           YAGODKA_CODESIGN_CERT_THUMBPRINT: ${{ secrets.YAGODKA_CODESIGN_CERT_THUMBPRINT }}
