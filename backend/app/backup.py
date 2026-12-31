@@ -257,6 +257,13 @@ def _validated_manifest(archive: tarfile.TarFile) -> tuple[dict, dict[str, tarfi
     for item in registry:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] in registry_by_id:
             raise RuntimeError("Backup registry contains an invalid or duplicate build ID")
+        artifact_kind = item.get("artifact_kind", "android-apk")
+        if artifact_kind not in {"android-apk", "windows-exe"}:
+            raise RuntimeError("Backup registry contains an unsupported artifact type")
+        if artifact_kind == "windows-exe":
+            thumbprint = item.get("publisher_thumbprint")
+            if not isinstance(thumbprint, str) or len(thumbprint) != 40 or any(ch not in "0123456789abcdefABCDEF" for ch in thumbprint):
+                raise RuntimeError("Windows EXE registry publisher thumbprint is invalid")
         registry_by_id[item["id"]] = item
     expected = {"manifest.json", "database.dump"}
     seen_ids = set()
