@@ -1068,6 +1068,7 @@ def restore_backup(path: Path) -> dict:
         system_integrity = verify_restored_system()
     return {
         "restored": True,
+        "release_operations_allowed": system_integrity["status"] != "blocked",
         "build_count": report["build_count"],
         "safety_backup": safety_backup.name,
         "system_integrity": system_integrity,
