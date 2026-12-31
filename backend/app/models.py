@@ -73,6 +73,8 @@ class Build(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     signing_certificate_sha256: Mapped[str | None] = mapped_column(String(64))
+    artifact_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="android-apk")
+    publisher_thumbprint: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
