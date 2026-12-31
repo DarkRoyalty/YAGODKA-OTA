@@ -175,34 +175,78 @@ def open_artifact(storage_key: str):
 
 
 
-def verify_artifact(storage_key: str, expected_sha256: str, expected_size: int) -> dict:
-    """Stream an immutable artifact and verify its actual bytes without modifying storage."""
+def verify_artifact(
+    storage_key: str,
+    expected_sha256: str,
+    expected_size: int,
+    expected_publisher_thumbprint: str | None = None,
+) -> dict:
+    """Stream-check immutable bytes and re-verify Authenticode for Windows EXE artifacts."""
+    import tempfile
     digest = hashlib.sha256()
     size = 0
+    temp_path = None
     try:
         provider, source, reported_size = open_artifact(storage_key)
+        is_exe = storage_key.lower().endswith(".exe")
         if provider == "local":
             stream = source.open("rb")
+            inspect_path = source
         else:
             stream = source
+            inspect_path = None
+            if is_exe:
+                fd, name = tempfile.mkstemp(prefix="ota-exe-verify-", suffix=".exe")
+                temp_path = Path(name)
+                output = os.fdopen(fd, "wb")
+            else:
+                output = None
         try:
             while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
                 size += len(chunk)
+                if provider == "s3" and output is not None:
+                    output.write(chunk)
+            if provider == "s3" and output is not None:
+                output.flush()
+                os.fsync(output.fileno())
         finally:
             stream.close()
+            if provider == "s3" and output is not None:
+                output.close()
         hash_matches = digest.hexdigest() == expected_sha256
         size_matches = size == expected_size and reported_size == expected_size
+        authenticode_valid = None
+        publisher_matches = None
+        if is_exe and size_matches and hash_matches:
+            from app.windows_exe_inspector import inspect_windows_exe
+            metadata = inspect_windows_exe(inspect_path or temp_path)
+            authenticode_valid = True
+            publisher_matches = (
+                expected_publisher_thumbprint is not None
+                and metadata.publisher_thumbprint == expected_publisher_thumbprint
+            )
         return {
             "available": True,
             "size_matches": size_matches,
             "sha256_matches": hash_matches,
+            "authenticode_valid": authenticode_valid,
+            "publisher_matches": publisher_matches,
             "actual_size_bytes": size,
         }
     except FileNotFoundError:
-        return {"available": False, "size_matches": False, "sha256_matches": False, "actual_size_bytes": None}
+        return {
+            "available": False, "size_matches": False, "sha256_matches": False,
+            "authenticode_valid": False, "publisher_matches": False, "actual_size_bytes": None,
+        }
     except Exception:
-        return {"available": False, "size_matches": False, "sha256_matches": False, "actual_size_bytes": None}
+        return {
+            "available": False, "size_matches": False, "sha256_matches": False,
+            "authenticode_valid": False, "publisher_matches": False, "actual_size_bytes": None,
+        }
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 def s3_status() -> dict:
