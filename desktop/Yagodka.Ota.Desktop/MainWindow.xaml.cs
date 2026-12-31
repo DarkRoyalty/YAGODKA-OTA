@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var desktopVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        DesktopVersionLabel.Text = $"YAGODKA OTA Desktop · {desktopVersion?.ToString(3) ?? "unknown"}";
         _trayIcon = CreateTrayIcon();
         StateChanged += MainWindow_StateChanged;
         OverviewChannelsGrid.ItemsSource = _channels;
