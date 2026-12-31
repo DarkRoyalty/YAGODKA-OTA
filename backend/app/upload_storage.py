@@ -1,4 +1,5 @@
 """Private immutable artifact storage with local and S3-compatible providers."""
+import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -170,6 +171,37 @@ def open_artifact(storage_key: str):
             raise FileNotFoundError("Artifact object not found") from exc
         raise
     return "s3", result["Body"], int(result.get("ContentLength", 0))
+
+
+
+def verify_artifact(storage_key: str, expected_sha256: str, expected_size: int) -> dict:
+    """Stream an immutable artifact and verify its actual bytes without modifying storage."""
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        provider, source, reported_size = open_artifact(storage_key)
+        if provider == "local":
+            stream = source.open("rb")
+        else:
+            stream = source
+        try:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+        finally:
+            stream.close()
+        hash_matches = digest.hexdigest() == expected_sha256
+        size_matches = size == expected_size and reported_size == expected_size
+        return {
+            "available": True,
+            "size_matches": size_matches,
+            "sha256_matches": hash_matches,
+            "actual_size_bytes": size,
+        }
+    except FileNotFoundError:
+        return {"available": False, "size_matches": False, "sha256_matches": False, "actual_size_bytes": None}
+    except Exception:
+        return {"available": False, "size_matches": False, "sha256_matches": False, "actual_size_bytes": None}
 
 
 def s3_status() -> dict:
