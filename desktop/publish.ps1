@@ -17,6 +17,11 @@ $buildVersion = if ($env:OTA_BUILD_VERSION) { $env:OTA_BUILD_VERSION } else { "1
 if ($buildVersion -notmatch '^\d+\.\d+\.\d+
 $manifestPublicKey = if ($env:OTA_MANIFEST_PUBLIC_KEY_B64) { $env:OTA_MANIFEST_PUBLIC_KEY_B64 } else { "" }
 $publisherThumbprint = if ($env:OTA_WINDOWS_PUBLISHER_THUMBPRINT) { $env:OTA_WINDOWS_PUBLISHER_THUMBPRINT } else { "" }
+if ($env:YAGODKA_CODESIGN_CERT_THUMBPRINT -and $publisherThumbprint) {
+    $signingPin = ($env:YAGODKA_CODESIGN_CERT_THUMBPRINT -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    $updatePin = ($publisherThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    if ($signingPin -ne $updatePin) { throw "The Authenticode signing certificate and embedded update publisher pin do not match." }
+}
 
 dotnet publish $project -c $Configuration -r $Runtime --self-contained true -p:PublishSingleFile=true "-p:Version=$buildVersion" "-p:FileVersion=$fileVersion" "-p:AssemblyVersion=$fileVersion" "-p:OtaManifestKeyId=$manifestKeyId" "-p:OtaManifestPublicKeyBase64=$manifestPublicKey" "-p:OtaPublisherThumbprint=$publisherThumbprint" -o $output
 if ($LASTEXITCODE -ne 0) {
