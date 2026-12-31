@@ -46,6 +46,13 @@ The APK volume is private and is not served as a public static directory. Databa
 
 These endpoints do not replace backup verification, artifact-storage checks, or a full operational monitoring system.
 
+## Artifact storage diagnostics
+
+- `GET /api/v1/storage/status` is available to authenticated administrators and reports a sanitized operational summary without exposing filesystem paths, bucket names, credentials or raw provider errors.
+- Local storage reports volume capacity, free space, top-level APK count and stored bytes. It performs a short-lived create/write/remove probe to verify that the API process can write to the configured directory; the probe file is removed immediately.
+- S3-compatible storage reports whether the configured bucket endpoint can be reached. A bucket reachability check does not prove that the configured identity can upload or delete objects, so write capability is deliberately reported as unknown rather than guessed.
+- Storage status is diagnostic only. It does not repair permissions, create buckets, modify APKs or delete stored artifacts.
+
 ## Security notes
 
 - SHA-256 identifies the exact uploaded bytes; it does not establish publisher identity.
