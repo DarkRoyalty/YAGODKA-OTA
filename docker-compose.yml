@@ -20,7 +20,7 @@ services:
     command: ["python", "-m", "app.backup_scheduler"]
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      OTA_ARTIFACT_STORAGE_DIR: /var/lib/yagodka-ota/apks
+      OTA_ARTIFACT_STORAGE_DIR: /var/lib/yagodka-ota/artifacts
       OTA_STORAGE_PROVIDER: ${OTA_STORAGE_PROVIDER:-local}
       OTA_S3_ENDPOINT_URL: ${OTA_S3_ENDPOINT_URL:-}
       OTA_S3_REGION: ${OTA_S3_REGION:-us-east-1}
@@ -46,7 +46,7 @@ services:
       OTA_BACKUP_S3_PREFIX: ${OTA_BACKUP_S3_PREFIX:-yagodka-ota/disaster-recovery}
       OTA_BACKUP_S3_FORCE_PATH_STYLE: ${OTA_BACKUP_S3_FORCE_PATH_STYLE:-false}
     volumes:
-      - apk_storage:/var/lib/yagodka-ota/apks:ro
+      - apk_storage:/var/lib/yagodka-ota/artifacts:ro
       - ota_backups:/var/lib/yagodka-ota/backups
     depends_on:
       db:
@@ -58,7 +58,7 @@ services:
     restart: "no"
     command: ["python", "-m", "app.backup_cli"]
     volumes:
-      - apk_storage:/var/lib/yagodka-ota/apks
+      - apk_storage:/var/lib/yagodka-ota/artifacts
       - ota_backups:/var/lib/yagodka-ota/backups
   api:
     build:
@@ -67,7 +67,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-      OTA_ARTIFACT_STORAGE_DIR: /var/lib/yagodka-ota/apks
+      OTA_ARTIFACT_STORAGE_DIR: /var/lib/yagodka-ota/artifacts
       OTA_STORAGE_PROVIDER: ${OTA_STORAGE_PROVIDER:-local}
       OTA_BACKUP_DIR: /var/lib/yagodka-ota/backups
       OTA_BACKUP_S3_ENDPOINT_URL: ${OTA_BACKUP_S3_ENDPOINT_URL:-}
@@ -107,7 +107,7 @@ services:
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:8000:8000"
     volumes:
-      - apk_storage:/var/lib/yagodka-ota/apks
+      - apk_storage:/var/lib/yagodka-ota/artifacts
       - ota_backups:/var/lib/yagodka-ota/backups:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read()"]
