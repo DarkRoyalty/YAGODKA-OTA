@@ -48,7 +48,7 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
         db.commit()
         db.query(Build).delete()
         build = Build(
-            id="manifest-build", version_name="2.4.0.0", version_code=2040000,
+            id="00000000-0000-0000-0000-000000000001", version_name="2.4.0.0", version_code=2040000,
             variant="windows-x64", package_id="YAGODKA OTA",
             file_name="YAGODKA-OTA-2.4.0.exe", storage_key="local:manifest-test.exe",
             size_bytes=len(artifact_bytes),
@@ -70,7 +70,14 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
         assert envelope["payload"]["artifact_type"] == "windows-exe"
         assert envelope["payload"]["architecture"] == "x64"
         assert envelope["payload"]["version_code"] == 2040000
-        assert envelope["payload"]["download_path"] == "/api/v1/artifacts/manifest-build/download"
+        assert envelope["payload"]["channel_id"] == "stable-windows-x64"
+        assert envelope["payload"]["variant"] == "windows-x64"
+        assert envelope["payload"]["package_id"] == "YAGODKA OTA"
+        assert envelope["payload"]["publisher_thumbprint"] == "a" * 40
+        assert envelope["payload"]["size_bytes"] == len(artifact_bytes)
+        assert envelope["payload"]["sha256"] == hashlib.sha256(artifact_bytes).hexdigest()
+        assert envelope["payload"]["generated_at"]
+        assert envelope["payload"]["download_path"] == "/api/v1/artifacts/00000000-0000-0000-0000-000000000001/download"
         assert base64.b64decode(envelope["signed_payload_b64"]) == canonical_manifest(envelope["payload"])
         assert verify_manifest_signature(
             envelope["payload"], envelope["signature"],
