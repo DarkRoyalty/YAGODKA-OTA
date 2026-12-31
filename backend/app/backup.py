@@ -715,8 +715,8 @@ def download_remote_backup(file_name: str, destination: Path) -> Path:
 def restore_backup(path: Path) -> dict:
     """Restore immutable APKs and PostgreSQL while excluding concurrent API writes."""
     path = path.resolve()
-    report = verify_backup(path)
     with exclusive_restore_lock():
+        report = verify_backup(path)
         readiness = preflight_restore(path)
         if readiness["status"] == "blocked":
             raise RuntimeError("Restore preflight blocked: " + "; ".join(readiness["blockers"]))
