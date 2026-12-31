@@ -114,6 +114,8 @@ public partial class MainWindow : Window
                 OperationCanceledException => "The request timed out or was cancelled. Check the connection and try again.",
                 HttpRequestException httpError => httpError.Message,
                 InvalidDataException => ex.Message,
+                InvalidOperationException => ex.Message,
+                System.Security.Cryptography.CryptographicException => ex.Message,
                 DirectoryNotFoundException => ex.Message,
                 UnauthorizedAccessException => "Windows denied access to the selected file or folder.",
                 _ => "The operation could not be completed. Check the connection and try again."
