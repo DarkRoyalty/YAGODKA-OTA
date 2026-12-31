@@ -89,7 +89,7 @@ def _authenticode_signer(path: Path) -> tuple[str, str]:
 def inspect_windows_exe(path: Path) -> WindowsExeMetadata:
     """Require a valid x64 PE, version resources and a trusted Authenticode signature."""
     path = Path(path)
-    if path.suffix.lower() != ".exe" or not path.is_file() or path.is_symlink():
+    if not path.is_file() or path.is_symlink():
         raise ValueError("Only regular Windows .exe files are accepted")
     try:
         pe = pefile.PE(str(path), fast_load=False)
