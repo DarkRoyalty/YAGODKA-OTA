@@ -1063,7 +1063,12 @@ def restore_backup(path: Path) -> dict:
                     str(dump_path),
                 ]
                 subprocess.run(command, env=env, check=True, stdout=subprocess.DEVNULL)
-    
+                # Re-apply the current schema after restoring archives created by older releases.
+                subprocess.run(
+                    [os.getenv("OTA_ALEMBIC_PATH", "alembic"), "upgrade", "head"],
+                    env=env, check=True, stdout=subprocess.DEVNULL,
+                )
+
         with SessionLocal() as session:
             restored_builds = {item.id: item for item in session.scalars(select(Build)).all()}
             expected_builds = {item["id"]: item for item in manifest["build_registry"]}
