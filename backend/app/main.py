@@ -23,7 +23,7 @@ from app.database import DATABASE_URL, engine, get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
-from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact, verify_artifact
+from app.upload_storage import commit_upload, create_upload_temp, delete_file, open_artifact, verify_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
 from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup, verify_restored_system
