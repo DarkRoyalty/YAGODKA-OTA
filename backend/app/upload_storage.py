@@ -187,39 +187,38 @@ def verify_artifact(
     expected_size: int,
     expected_publisher_thumbprint: str | None = None,
 ) -> dict:
-    """Stream-check immutable bytes and re-verify Authenticode for Windows EXE artifacts."""
-    import tempfile
+    """Stream-check immutable bytes and verify Authenticode against the exact hashed EXE copy."""
     digest = hashlib.sha256()
     size = 0
     temp_path = None
+    output = None
+    stream = None
     try:
         provider, source, reported_size = open_artifact(storage_key)
         is_exe = storage_key.lower().endswith(".exe")
         if provider == "local":
             stream = source.open("rb")
-            inspect_path = source
         else:
             stream = source
-            inspect_path = None
-            if is_exe:
-                fd, name = tempfile.mkstemp(prefix="ota-exe-verify-", suffix=".exe")
-                temp_path = Path(name)
-                output = os.fdopen(fd, "wb")
-            else:
-                output = None
+        if is_exe:
+            fd, name = tempfile.mkstemp(prefix="ota-exe-verify-", suffix=".exe")
+            temp_path = Path(name)
+            output = os.fdopen(fd, "wb")
         try:
             while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
                 size += len(chunk)
-                if provider == "s3" and output is not None:
+                if output is not None:
                     output.write(chunk)
-            if provider == "s3" and output is not None:
+            if output is not None:
                 output.flush()
                 os.fsync(output.fileno())
         finally:
             stream.close()
-            if provider == "s3" and output is not None:
+            stream = None
+            if output is not None:
                 output.close()
+                output = None
         hash_matches = digest.hexdigest() == expected_sha256
         size_matches = size == expected_size and reported_size == expected_size
         authenticode_valid = None
@@ -227,7 +226,7 @@ def verify_artifact(
         if is_exe and size_matches and hash_matches:
             try:
                 from app.windows_exe_inspector import inspect_windows_exe
-                metadata = inspect_windows_exe(inspect_path or temp_path)
+                metadata = inspect_windows_exe(temp_path)
                 authenticode_valid = True
                 publisher_matches = (
                     expected_publisher_thumbprint is not None
@@ -255,6 +254,16 @@ def verify_artifact(
             "authenticode_valid": False, "publisher_matches": False, "actual_size_bytes": None,
         }
     finally:
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+        if output is not None:
+            try:
+                output.close()
+            except Exception:
+                pass
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
 
