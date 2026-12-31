@@ -18,7 +18,7 @@ def main() -> None:
     print("Store this value as OTA_MANIFEST_PRIVATE_KEY_B64 in your secret manager:")
     print(base64.b64encode(private_bytes).decode("ascii"))
     print()
-    print("Pin this public key in the Android updater:")
+    print("Pin this public key in the Windows Desktop updater:")
     print(base64.b64encode(public_bytes).decode("ascii"))
     print()
     print("Do not commit the private key or paste it into source control, issues, or chat.")
