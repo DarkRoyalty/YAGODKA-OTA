@@ -57,6 +57,13 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
             artifact_kind="windows-exe", publisher_thumbprint="a" * 40,
         )
         db.add(build)
+        db.add(Build(
+            id="00000000-0000-0000-0000-000000000002", version_name="2.3.0.0", version_code=2030000,
+            variant="windows-x64", package_id="YAGODKA OTA",
+            file_name="YAGODKA-OTA-unpublished.exe", storage_key="local:unpublished.exe",
+            size_bytes=1, sha256="c" * 64, signing_certificate_sha256="d" * 64,
+            artifact_kind="windows-exe", publisher_thumbprint="a" * 40,
+        ))
         db.flush()
         channel = db.get(ChannelRecord, "stable-windows-x64")
         channel.current_build_id = build.id
@@ -87,6 +94,9 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
         assert download.status_code == 200
         assert download.content == artifact_bytes
         assert "immutable" in download.headers["cache-control"]
+
+        unpublished = client.get("/api/v1/artifacts/00000000-0000-0000-0000-000000000002/download")
+        assert unpublished.status_code == 404
 
 
 def test_manifest_fails_closed_without_signing_key(monkeypatch):
