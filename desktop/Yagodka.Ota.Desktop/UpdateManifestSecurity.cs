@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using NSec.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -74,7 +75,9 @@ internal static class UpdateManifestSecurity
         var canonicalPayload = Canonicalize(payload);
         if (!CryptographicOperations.FixedTimeEquals(canonicalPayload, signedPayload))
             throw new CryptographicException("The signed bytes do not match the manifest payload.");
-        if (!Ed25519.Verify(signature, signedPayload, publicKey))
+        var algorithm = SignatureAlgorithm.Ed25519;
+        using var pinnedKey = PublicKey.Import(algorithm, publicKey, KeyBlobFormat.RawPublicKey);
+        if (!algorithm.Verify(pinnedKey, signedPayload, signature))
             throw new CryptographicException("The Ed25519 update manifest signature is invalid.");
 
         if (RequiredInt64(payload, "manifest_version") != 1)
