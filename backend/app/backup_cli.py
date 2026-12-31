@@ -1,4 +1,4 @@
-"""Create, verify, list and preview YAGODKA OTA backups."""
+"""Create, verify, list, preflight and preview YAGODKA OTA backups."""
 import argparse
 import os
 import tarfile
