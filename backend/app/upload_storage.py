@@ -141,7 +141,10 @@ def artifact_info(storage_key: str) -> tuple[bool, int | None]:
         provider, key = _decode_storage_key(storage_key)
         if provider == "local":
             root = storage_root().resolve()
-            target = (root / key).resolve()
+            raw_target = root / key
+            if raw_target.is_symlink():
+                return False, None
+            target = raw_target.resolve()
             target.relative_to(root)
             if not target.is_file():
                 return False, None
@@ -157,7 +160,10 @@ def open_artifact(storage_key: str):
     provider, key = _decode_storage_key(storage_key)
     if provider == "local":
         root = storage_root().resolve()
-        target = (root / key).resolve()
+        raw_target = root / key
+        if raw_target.is_symlink():
+            raise FileNotFoundError("Artifact file not found")
+        target = raw_target.resolve()
         target.relative_to(root)
         if not target.is_file():
             raise FileNotFoundError("Artifact file not found")
