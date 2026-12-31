@@ -47,9 +47,28 @@ The scripts verify the certificate thumbprint, validity period and code-signing 
 
 The backend independently verifies the uploaded Windows EXE with osslsigncode, checks its x64 PE structure and version resources, extracts the Authenticode signer identity, and compares its 40-character SHA-1 thumbprint with OTA_WINDOWS_PUBLISHER_THUMBPRINT. The configured product name must match OTA_WINDOWS_PRODUCT_NAME (default YAGODKA OTA). Unsigned EXEs or files signed by a different publisher are rejected.
 
-## Update security status
+## Windows update delivery
 
-UpdateManifestSecurity.cs contains a fail-closed detached-manifest verifier, and the repository contains separate package-verification and manifest-signing utilities. These components are not connected to an automatic download/install/replace workflow yet. The server's existing signed-manifest endpoint and the Desktop verifier currently use different signature contracts; they must be aligned and configured with the real publisher identity before end-user automatic updates are enabled. Do not treat the presence of the verifier as an enabled updater.
+The Settings page includes an explicit **Check and download verified update** action for stable Windows x64. The Desktop client consumes the backend's exact Ed25519 envelope:
+
+- canonical JSON payload bytes are compared with signed_payload_b64 before signature verification;
+- Ed25519 signature and key_id are checked against the public key embedded in the Desktop binary;
+- channel, artifact ID, product, Windows x64 architecture, version, publisher thumbprint, file size and SHA-256 are validated;
+- the signed download path must resolve to the same HTTPS API origin;
+- the downloaded bytes are streamed to a temporary file and checked against the signed size and SHA-256;
+- Windows WinVerifyTrust checks the Authenticode signature and certificate chain, then the signer thumbprint, certificate validity, code-signing usage, ProductName and FileVersion are checked again.
+
+The update EXE is moved to the selected destination only after all checks pass. The client never launches the file, silently installs it or replaces a running executable. Installation/self-update remains a separate future stage requiring a dedicated bootstrapper and recovery strategy.
+
+### Trust pin configuration
+
+Set these GitHub repository **Variables** before building a client that should check updates:
+
+- OTA_MANIFEST_PUBLIC_KEY_B64 — base64 encoding of the 32-byte Ed25519 public key corresponding to the backend signing seed.
+- OTA_MANIFEST_KEY_ID — the same key identifier as backend OTA_MANIFEST_KEY_ID (default: primary).
+- OTA_WINDOWS_PUBLISHER_THUMBPRINT — the exact 40-character SHA-1 thumbprint of the production Authenticode signer.
+
+The backend receives the matching private seed only through OTA_MANIFEST_PRIVATE_KEY_B64 in its protected environment. Never place the private seed in GitHub Variables, source control, build arguments or Desktop settings. The public key and certificate thumbprint are trust pins and are embedded into the Desktop binary at build time. If any pin is absent, update checking fails closed.
 
 No silent installation or self-replacement is performed. The current Desktop client is an administration tool; it does not remotely execute commands or expose server-side restore operations.
 
