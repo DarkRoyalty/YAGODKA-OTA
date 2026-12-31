@@ -265,7 +265,7 @@ def preflight_restore(path: Path) -> dict:
                     [tool_path, "--version"], check=True, capture_output=True, text=True, timeout=15,
                 )
                 tool_version = version_result.stdout.strip()[:160]
-                version_match = re.search(r"\\b(\\d+)\\.(\\d+)", tool_version)
+                version_match = re.search(r"\b(\d+)\.(\d+)", tool_version)
                 tool_major = int(version_match.group(1)) if version_match else None
                 with tempfile.TemporaryDirectory(prefix="ota-restore-preflight-") as temp_name:
                     dump_path = Path(temp_name) / "database.dump"
@@ -278,8 +278,8 @@ def preflight_restore(path: Path) -> dict:
                         [tool_path, "--list", str(dump_path)],
                         check=True, capture_output=True, text=True, timeout=60,
                     )
-                    header = listing.stdout + "\\n" + listing.stderr
-                    dump_match = re.search(r"Dumped from database version (\\d+)\\.(\\d+)", header)
+                    header = listing.stdout + "\n" + listing.stderr
+                    dump_match = re.search(r"Dumped from database version (\d+)\.(\d+)", header)
                     if dump_match:
                         dump_version = f"{dump_match.group(1)}.{dump_match.group(2)}"
                         dump_major = int(dump_match.group(1))
@@ -302,8 +302,8 @@ def preflight_restore(path: Path) -> dict:
                 with engine.connect() as connection:
                     target_version = str(connection.execute(text("SHOW server_version")).scalar_one())
                     target_database_status = "reachable"
-                target_match = re.match(r"\\s*(\\d+)", target_version)
-                dump_match = re.match(r"(\\d+)", dump_version or "")
+                target_match = re.match(r"\s*(\d+)", target_version)
+                dump_match = re.match(r"(\d+)", dump_version or "")
                 if target_match and dump_match and int(target_match.group(1)) < int(dump_match.group(1)):
                     blockers.append("The target PostgreSQL server is older than the database dump.")
             except Exception:
