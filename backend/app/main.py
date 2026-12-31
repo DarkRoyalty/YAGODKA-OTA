@@ -47,11 +47,12 @@ async def coordinate_api_traffic_with_restore(request: Request, call_next):
     if not coordinated or not postgres:
         return await call_next(request)
     try:
-        lock_connection = await run_in_threadpool(acquire_shared_restore_lock)
+        lock_connection = await run_in_threadpool(acquire_shared_restore_lock, 5000)
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"detail": "Maintenance coordination is unavailable; write request was not started."},
+            headers={"Retry-After": "10"},
+            content={"detail": "Maintenance is active or coordination is unavailable; retry this request shortly."},
         )
     try:
         return await call_next(request)
