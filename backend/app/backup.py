@@ -785,7 +785,29 @@ def restore_backup(path: Path) -> dict:
                                     size += len(chunk)
                             if digest.hexdigest() != item["sha256"] or size != item["size_bytes"]:
                                 raise RuntimeError(f'Artifact checksum mismatch during restore: {item["id"]}')
-                            client.upload_file(temp_name, bucket, key, ExtraArgs={"ContentType":"application/vnd.android.package-archive","Metadata":{"sha256":item["sha256"],"immutable":"true"}})
+                            try:
+                                with open(temp_name, "rb") as artifact_stream:
+                                    client.put_object(
+                                        Bucket=bucket, Key=key, Body=artifact_stream, ContentLength=size,
+                                        ContentType="application/vnd.android.package-archive",
+                                        Metadata={"sha256": item["sha256"], "immutable": "true"},
+                                        IfNoneMatch="*",
+                                    )
+                            except Exception as upload_error:
+                                code = str(getattr(upload_error, "response", {}).get("Error", {}).get("Code", ""))
+                                if code not in {"409", "412", "PreconditionFailed", "ConditionalRequestConflict"}:
+                                    raise
+                                existing = client.get_object(Bucket=bucket, Key=key)
+                                existing_digest = hashlib.sha256()
+                                existing_size = 0
+                                try:
+                                    while chunk := existing["Body"].read(CHUNK):
+                                        existing_digest.update(chunk)
+                                        existing_size += len(chunk)
+                                finally:
+                                    existing["Body"].close()
+                                if existing_size != item["size_bytes"] or existing_digest.hexdigest() != item["sha256"]:
+                                    raise RuntimeError(f'Existing S3 artifact conflicts with restore: {item["id"]}')
                         finally:
                             Path(temp_name).unlink(missing_ok=True)
                             source.close()
