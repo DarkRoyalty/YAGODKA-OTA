@@ -370,9 +370,10 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, channel.current_build_id)
     if build is None or build.variant != channel.variant or build.artifact_kind != 'windows-exe':
         raise HTTPException(status_code=503, detail="Published artifact registry is inconsistent")
-    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
-    if not artifact_check["available"] or not artifact_check["size_matches"] or not artifact_check["sha256_matches"]:
-        raise HTTPException(status_code=503, detail="Published Windows EXE failed storage integrity verification")
+    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint)
+    if (not artifact_check["available"] or not artifact_check["size_matches"] or not artifact_check["sha256_matches"]
+            or artifact_check["authenticode_valid"] is not True or artifact_check["publisher_matches"] is not True):
+        raise HTTPException(status_code=503, detail="Published Windows EXE failed storage or Authenticode integrity verification")
     private_key = os.getenv("OTA_MANIFEST_PRIVATE_KEY_B64", "").strip()
     if not private_key:
         raise HTTPException(status_code=503, detail="Manifest signing is not configured")
@@ -413,8 +414,9 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     if build is None or build.artifact_kind != "windows-exe":
         raise HTTPException(status_code=404, detail="Windows EXE artifact not found")
     integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
-    if not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]:
-        raise HTTPException(status_code=503, detail="Artifact failed storage integrity verification")
+    if (not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]
+            or integrity["authenticode_valid"] is not True or integrity["publisher_matches"] is not True):
+        raise HTTPException(status_code=503, detail="Windows EXE failed storage or Authenticode integrity verification")
     try:
         provider, source, size = open_artifact(build.storage_key)
     except FileNotFoundError as exc:
@@ -521,6 +523,8 @@ def release_readiness(
         "artifact_present": False,
         "artifact_size_matches": False,
         "artifact_sha256_matches": False,
+        "artifact_authenticode_valid": False,
+        "artifact_publisher_matches": False,
     }
     expected_thumbprint = "".join(ch for ch in os.getenv("OTA_WINDOWS_PUBLISHER_THUMBPRINT", "").upper() if ch in "0123456789ABCDEF")
     checks["publisher_pin_configured"] = len(expected_thumbprint) == 40
@@ -530,6 +534,8 @@ def release_readiness(
     checks["artifact_present"] = artifact_check["available"]
     checks["artifact_size_matches"] = artifact_check["available"] and artifact_check["size_matches"]
     checks["artifact_sha256_matches"] = artifact_check["available"] and artifact_check["sha256_matches"]
+    checks["artifact_authenticode_valid"] = artifact_check["authenticode_valid"] is True
+    checks["artifact_publisher_matches"] = artifact_check["publisher_matches"] is True
 
     current = db.get(Build, channel.current_build_id) if channel.current_build_id else None
     relation = "first-release"
@@ -575,9 +581,10 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
         raise HTTPException(status_code=409, detail="Previous artifact is no longer available")
     if target.variant != channel.variant or target.artifact_kind != "windows-exe":
         raise HTTPException(status_code=409, detail="Previous artifact does not match the Windows channel")
-    target_integrity = verify_artifact(target.storage_key, target.sha256, target.size_bytes)
-    if not target_integrity["available"] or not target_integrity["size_matches"] or not target_integrity["sha256_matches"]:
-        raise HTTPException(status_code=409, detail="Rollback target failed Windows EXE storage integrity verification")
+    target_integrity = verify_artifact(target.storage_key, target.sha256, target.size_bytes, target.publisher_thumbprint)
+    if (not target_integrity["available"] or not target_integrity["size_matches"] or not target_integrity["sha256_matches"]
+            or target_integrity["authenticode_valid"] is not True or target_integrity["publisher_matches"] is not True):
+        raise HTTPException(status_code=409, detail="Rollback target failed Windows EXE storage or Authenticode integrity verification")
     publication = Publication(
         id=str(uuid.uuid4()), channel_id=channel.id, build_id=target.id,
         previous_build_id=current, published_by=user.username,
