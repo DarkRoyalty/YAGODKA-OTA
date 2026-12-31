@@ -177,24 +177,46 @@ public sealed class OtaApiClient : IDisposable
     {
         using var response = await _http.GetAsync(Url("api/v1/backups/status"), ct);
         var json = await ReadAsync<JsonElement>(response, ct);
-        var count = json.GetProperty("local").GetProperty("archive_count").ToString();
-        var scheduler = json.TryGetProperty("scheduler", out var s) ? s : default;
-        var remote = json.TryGetProperty("remote", out var remoteData) ? remoteData : default;
-        var remoteText = "remote vault: not configured";
-        if (remote.ValueKind == JsonValueKind.Object && remote.TryGetProperty("configured", out var configured) && configured.GetBoolean())
+        var lines = new List<string>();
+        var overall = json.TryGetProperty("overall_status", out var overallValue) ? overallValue.ToString() : "unknown";
+        lines.Add($"Overall recovery status: {overall.ToUpperInvariant()}");
+
+        if (json.TryGetProperty("local", out var local) && local.ValueKind == JsonValueKind.Object)
         {
-            var connected = remote.TryGetProperty("connected", out var connection) && connection.GetBoolean();
-            var latest = remote.TryGetProperty("latest_present", out var present) ? present.ToString() : "unknown";
-            remoteText = $"remote vault: {(connected ? "connected" : "offline")} · latest copy: {latest}";
+            var count = local.TryGetProperty("archive_count", out var archiveCount) ? archiveCount.ToString() : "unknown";
+            var localStatus = local.TryGetProperty("status", out var state) ? state.ToString() : "unknown";
+            var integrity = local.TryGetProperty("integrity", out var integrityData) && integrityData.ValueKind == JsonValueKind.Object
+                && integrityData.TryGetProperty("status", out var integrityState) ? integrityState.ToString() : "unknown";
+            lines.Add($"Local: {localStatus} · Archives: {count} · Latest integrity: {integrity}");
         }
-        if (scheduler.ValueKind == JsonValueKind.Object)
+
+        if (json.TryGetProperty("scheduler", out var scheduler) && scheduler.ValueKind == JsonValueKind.Object)
         {
-            var overdue = scheduler.TryGetProperty("overdue", out var o) && o.GetBoolean();
-            var last = scheduler.TryGetProperty("last_success_at", out var l) ? l.ToString() : "never";
-            var failures = scheduler.TryGetProperty("consecutive_failures", out var f) ? f.ToString() : "0";
-            return $"Archives: {count} · Last success: {last} · Failures: {failures} · {(overdue ? "OVERDUE" : "On schedule")} · {remoteText}";
+            var last = scheduler.TryGetProperty("last_success_at", out var lastValue) ? lastValue.ToString() : "never";
+            var overdue = scheduler.TryGetProperty("overdue", out var overdueValue) && overdueValue.ValueKind == JsonValueKind.True;
+            var failures = scheduler.TryGetProperty("consecutive_failures", out var failureValue) ? failureValue.ToString() : "0";
+            lines.Add($"Scheduler: {(overdue ? "OVERDUE" : "on schedule")} · Last success: {last} · Consecutive failures: {failures}");
+            if (scheduler.TryGetProperty("next_attempt_at", out var next) && next.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(next.ToString()))
+                lines.Add($"Next attempt: {next}");
+            if (scheduler.TryGetProperty("state_file_error", out var stateError) && stateError.ValueKind == JsonValueKind.True)
+                lines.Add("Warning: scheduler state file could not be read.");
+            if (scheduler.TryGetProperty("last_error_present", out var hasError) && hasError.ValueKind == JsonValueKind.True)
+                lines.Add("Warning: the most recent backup attempt reported an error; inspect protected server logs.");
         }
-        return $"Archives: {count} · {remoteText}";
+
+        if (json.TryGetProperty("remote", out var remote) && remote.ValueKind == JsonValueKind.Object)
+        {
+            var configured = remote.TryGetProperty("configured", out var configuredValue) && configuredValue.ValueKind == JsonValueKind.True;
+            var remoteStatus = remote.TryGetProperty("replication_status", out var replication) ? replication.ToString() : "unknown";
+            var connected = remote.TryGetProperty("connected", out var connectedValue) && connectedValue.ValueKind == JsonValueKind.True;
+            lines.Add(configured
+                ? $"Remote vault: {remoteStatus} · Connection: {(connected ? "available" : "unavailable")}"
+                : "Remote vault: not configured");
+            if (remote.TryGetProperty("latest_present", out var latestPresent) && latestPresent.ValueKind == JsonValueKind.False)
+                lines.Add("Warning: the latest local archive is not confirmed in the remote vault.");
+        }
+
+        return string.Join(Environment.NewLine, lines);
     }
 
     public async Task<System.Text.Json.JsonElement> GetReleaseReadinessAsync(string channelId, string buildId, CancellationToken ct = default)
