@@ -416,6 +416,25 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, build_id)
     if build is None or build.artifact_kind != "windows-exe":
         raise HTTPException(status_code=404, detail="Windows EXE artifact not found")
+
+    # Artifact UUIDs are identifiers, not access controls. Only builds currently
+    # published to a Windows channel may be fetched through the public OTA route.
+    published_channels = db.query(ChannelRecord).filter(
+        ChannelRecord.current_build_id == build.id,
+        ChannelRecord.variant == "windows-x64",
+    ).all()
+    if not published_channels:
+        raise HTTPException(status_code=404, detail="Windows EXE artifact is not published")
+
+    downloadable = False
+    for channel in published_channels:
+        rollout = db.get(RolloutState, channel.id)
+        if rollout is None or rollout.build_id != build.id or rollout.status in {"not_started", "completed"}:
+            downloadable = True
+            break
+    if not downloadable:
+        raise HTTPException(status_code=409, detail="Windows EXE artifact is not available during the current staged rollout")
+
     integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes, build.publisher_thumbprint, build.package_id, build.version_name, build.version_code)
     if (not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]
             or integrity["authenticode_valid"] is not True or integrity["publisher_matches"] is not True
