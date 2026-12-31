@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.apk_inspector import inspect_apk, verify_apk_signature
+from app.windows_exe_inspector import inspect_windows_exe
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
 from app.database import DATABASE_URL, engine, get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
@@ -28,7 +28,7 @@ from app.github_releases import GitHubIntegrationError, configuration as github_
 from app.storage_status import status as storage_status
 from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup, verify_restored_system
 
-MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
+MAX_UPLOAD_BYTES = int(os.getenv("OTA_WINDOWS_MAX_UPLOAD_BYTES", "524288000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
@@ -40,7 +40,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="YAGODKA OTA API", version="0.5.0",
-              description="Release control API for YAGODKA NEXT Android applications.")
+              description="Release control API for the YAGODKA OTA Windows desktop application.")
 @app.middleware("http")
 async def coordinate_api_traffic_with_restore(request: Request, call_next):
     coordinated = request.method != "OPTIONS" and request.url.path != "/health/live"
@@ -71,14 +71,14 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
-Variant = Literal["akane", "vk-stock"]
+Variant = Literal["windows-x64"]
 Track = Literal["stable", "beta"]
 
 
 class Channel(BaseModel):
     id: str
     track: Track
-    variant: Variant
+    variant: str
     current_build: str | None = None
     status: Literal["empty", "published"] = "empty"
 
@@ -94,6 +94,8 @@ class BuildSummary(BaseModel):
     size_bytes: int
     sha256: str
     signing_certificate_sha256: str | None
+    artifact_kind: str
+    publisher_thumbprint: str | None
     created_at: datetime
 
 
@@ -353,7 +355,7 @@ def list_audit_events(
 
 @app.get("/api/v1/channels", response_model=list[Channel])
 def list_channels(db: Session = Depends(get_db)) -> list[Channel]:
-    records = db.query(ChannelRecord).order_by(ChannelRecord.track, ChannelRecord.variant).all()
+    records = db.query(ChannelRecord).filter(ChannelRecord.variant == 'windows-x64').order_by(ChannelRecord.track).all()
     return [Channel(id=r.id, track=r.track, variant=r.variant, current_build=r.current_build_id,
                     status="published" if r.current_build_id else "empty") for r in records]
 
@@ -366,7 +368,7 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     if channel.current_build_id is None:
         raise HTTPException(status_code=404, detail="No build is published to this channel")
     build = db.get(Build, channel.current_build_id)
-    if build is None or build.variant != channel.variant:
+    if build is None or build.variant != channel.variant or build.artifact_kind != 'windows-exe':
         raise HTTPException(status_code=503, detail="Published artifact registry is inconsistent")
     artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
     if not artifact_check["available"] or not artifact_check["size_matches"] or not artifact_check["sha256_matches"]:
@@ -385,6 +387,9 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
         "manifest_version": 1,
         "channel_id": channel.id,
         "artifact_id": build.id,
+        "artifact_type": "windows-exe",
+        "architecture": "x64",
+        "publisher_thumbprint": build.publisher_thumbprint,
         "variant": build.variant,
         "package_id": build.package_id,
         "version_name": build.version_name,
@@ -423,7 +428,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     }
     if provider == "local":
         return FileResponse(
-            source, media_type="application/vnd.android.package-archive",
+            source, media_type="application/vnd.microsoft.portable-executable",
             filename=build.file_name, headers=headers,
         )
 
@@ -507,24 +512,19 @@ def release_readiness(
         raise HTTPException(status_code=404, detail="Build artifact not found")
 
     checks = {
-        "variant_matches": build.variant == channel.variant,
-        "package_configured": False,
-        "package_matches": False,
-        "signer_configured": False,
-        "signer_matches": False,
+        "artifact_kind_is_windows_exe": build.artifact_kind == "windows-exe",
+        "architecture_matches": build.variant == channel.variant == "windows-x64",
+        "product_configured": bool(os.getenv("OTA_WINDOWS_PRODUCT_NAME", "YAGODKA OTA").strip()),
+        "product_matches": build.package_id == os.getenv("OTA_WINDOWS_PRODUCT_NAME", "YAGODKA OTA").strip(),
+        "publisher_pin_configured": False,
+        "publisher_matches": False,
         "artifact_present": False,
         "artifact_size_matches": False,
         "artifact_sha256_matches": False,
     }
-    package_setting = "OTA_PACKAGE_ID_AKANE" if channel.variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
-    certificate_setting = "OTA_CERT_SHA256_AKANE" if channel.variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
-    expected_package = os.getenv(package_setting, "").strip()
-    expected_certificate = os.getenv(certificate_setting, "").strip().replace(":", "").upper()
-    checks["package_configured"] = bool(expected_package)
-    checks["package_matches"] = bool(expected_package) and build.package_id == expected_package
-    checks["signer_configured"] = bool(expected_certificate)
-    actual_certificate = (build.signing_certificate_sha256 or "").replace(":", "").upper()
-    checks["signer_matches"] = bool(expected_certificate) and actual_certificate == expected_certificate
+    expected_thumbprint = "".join(ch for ch in os.getenv("OTA_WINDOWS_PUBLISHER_THUMBPRINT", "").upper() if ch in "0123456789ABCDEF")
+    checks["publisher_pin_configured"] = len(expected_thumbprint) == 40
+    checks["publisher_matches"] = checks["publisher_pin_configured"] and build.publisher_thumbprint == expected_thumbprint
 
     artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
     checks["artifact_present"] = artifact_check["available"]
@@ -840,7 +840,7 @@ def list_builds(variant: Variant | None = Query(default=None),
                 limit: int = Query(default=50, ge=1, le=100),
                 offset: int = Query(default=0, ge=0),
                 db: Session = Depends(get_db)) -> list[Build]:
-    query = db.query(Build)
+    query = db.query(Build).filter(Build.artifact_kind == 'windows-exe')
     if variant is not None:
         query = query.filter(Build.variant == variant)
     return query.order_by(Build.created_at.desc()).offset(offset).limit(limit).all()
@@ -855,13 +855,13 @@ def get_build(build_id: str, db: Session = Depends(get_db)) -> Build:
 
 
 @app.post("/api/v1/builds", response_model=BuildSummary, status_code=201)
-async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...),
+async def upload_build(variant: Variant = Form(default="windows-x64"), file: UploadFile = File(...),
                        user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)) -> Build:
-    original_name = Path(file.filename or "upload.apk").name
-    if not original_name.lower().endswith(".apk"):
-        raise HTTPException(status_code=415, detail="Only .apk files are accepted")
+    original_name = Path(file.filename or "upload.exe").name
+    if not original_name.lower().endswith(".exe"):
+        raise HTTPException(status_code=415, detail="Only Windows .exe artifacts are accepted")
     if MAX_UPLOAD_BYTES < 1:
-        raise HTTPException(status_code=503, detail="APK upload size limit is not configured")
+        raise HTTPException(status_code=503, detail="Windows EXE upload size limit is not configured")
 
     fd, temp_path = create_upload_temp()
     digest = hashlib.sha256()
@@ -871,43 +871,36 @@ async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...
             while chunk := await file.read(UPLOAD_CHUNK_BYTES):
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="APK exceeds the configured upload limit")
+                    raise HTTPException(status_code=413, detail="Windows EXE exceeds the configured upload limit")
                 digest.update(chunk)
                 output.write(chunk)
         if size == 0:
-            raise HTTPException(status_code=400, detail="Uploaded APK is empty")
+            raise HTTPException(status_code=400, detail="Uploaded Windows EXE is empty")
         try:
-            metadata = inspect_apk(temp_path)
-            verified_certificate = verify_apk_signature(temp_path, os.getenv("APK_APKSIGNER_PATH", "apksigner"))
+            metadata = inspect_windows_exe(temp_path)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"APK validation failed: {exc}") from exc
-
-        package_setting = "OTA_PACKAGE_ID_AKANE" if variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
-        certificate_setting = "OTA_CERT_SHA256_AKANE" if variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
-        expected_package = os.getenv(package_setting, "").strip()
-        trusted_certificate = os.getenv(certificate_setting, "").strip().replace(":", "").upper()
-        if not expected_package or not trusted_certificate:
-            raise HTTPException(status_code=503, detail=f"Release trust configuration is missing for {variant}")
-        if metadata.package_id != expected_package:
-            raise HTTPException(status_code=422, detail="APK package ID does not match the selected variant")
-        if verified_certificate != metadata.certificate_sha256 or verified_certificate != trusted_certificate:
-            raise HTTPException(status_code=422, detail="APK signer does not match the trusted certificate")
+            raise HTTPException(status_code=422, detail=f"Windows EXE validation failed: {exc}") from exc
 
         sha256 = digest.hexdigest()
         if db.query(Build).filter(Build.sha256 == sha256).first() is not None:
-            raise HTTPException(status_code=409, detail="This APK artifact is already registered")
+            raise HTTPException(status_code=409, detail="This Windows EXE artifact is already registered")
         build_id = str(uuid.uuid4())
-        stored_key = commit_upload(temp_path, f"{build_id}.apk")
-        build = Build(id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
-                      variant=variant, package_id=metadata.package_id, file_name=original_name[:255],
-                      storage_key=stored_key, size_bytes=size, sha256=sha256,
-                      signing_certificate_sha256=verified_certificate)
+        stored_key = commit_upload(temp_path, f"{build_id}.exe")
+        build = Build(
+            id=build_id, version_name=metadata.version_name, version_code=metadata.version_code,
+            variant=variant, package_id=metadata.product_name, file_name=original_name[:255],
+            storage_key=stored_key, size_bytes=size, sha256=sha256,
+            signing_certificate_sha256=metadata.publisher_certificate_sha256,
+            artifact_kind="windows-exe", publisher_thumbprint=metadata.publisher_thumbprint,
+        )
         db.add(build)
-        db.add(AuditEvent(id=str(uuid.uuid4()), actor=user.username, action="artifact.uploaded",
-                          target_type="build", target_id=build_id,
-                          details=f"variant={variant}; sha256={sha256}; size_bytes={size}"))
+        db.add(AuditEvent(
+            id=str(uuid.uuid4()), actor=user.username, action="artifact.uploaded",
+            target_type="build", target_id=build_id,
+            details=f"artifact_kind=windows-exe; architecture=x64; publisher_thumbprint={metadata.publisher_thumbprint}; sha256={sha256}; size_bytes={size}",
+        ))
         try:
             db.commit()
         except IntegrityError as exc:
@@ -919,6 +912,7 @@ async def upload_build(variant: Variant = Form(...), file: UploadFile = File(...
     finally:
         delete_file(temp_path)
         await file.close()
+
 
 
 @app.get("/api/v1/meta")
