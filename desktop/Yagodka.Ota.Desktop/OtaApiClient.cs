@@ -134,10 +134,43 @@ public sealed class OtaApiClient : IDisposable
     {
         using var response = await _http.GetAsync(Url("api/v1/storage/status"), ct);
         var json = await ReadAsync<JsonElement>(response, ct);
-        var provider = json.TryGetProperty("provider", out var p) ? p.GetString() : "unknown";
-        var connected = json.TryGetProperty("connected", out var c) ? c.ToString() : "n/a";
-        var writable = json.TryGetProperty("writable", out var w) ? w.ToString() : "n/a";
-        return $"Provider: {provider} · Connected: {connected} · Writable: {writable}";
+        var provider = json.TryGetProperty("provider", out var p) ? p.ToString() : "unknown";
+        var status = json.TryGetProperty("status", out var state) ? state.ToString() : "unknown";
+        var connected = json.TryGetProperty("connected", out var c) ? c.ToString() : "unknown";
+        var writable = json.TryGetProperty("writable", out var w) ? w.ToString() : "unknown";
+        var message = json.TryGetProperty("message", out var m) ? m.ToString() : "Storage diagnostics are limited by the backend version.";
+        var details = new List<string>
+        {
+            $"Provider: {provider}",
+            $"Status: {status}",
+            $"Connected: {connected}",
+            $"Writable: {writable}"
+        };
+
+        if (json.TryGetProperty("artifact_count", out var count) && count.ValueKind == JsonValueKind.Number)
+            details.Add($"Artifacts: {count}");
+        if (json.TryGetProperty("stored_bytes", out var stored) && stored.ValueKind == JsonValueKind.Number)
+            details.Add($"Stored: {FormatStorageBytes(stored.GetInt64())}");
+        if (json.TryGetProperty("available_bytes", out var free) && free.ValueKind == JsonValueKind.Number)
+            details.Add($"Free: {FormatStorageBytes(free.GetInt64())}");
+        if (json.TryGetProperty("capacity_percent", out var capacity) && capacity.ValueKind == JsonValueKind.Number)
+            details.Add($"Volume used: {capacity}%");
+
+        details.Add(message);
+        return string.Join(" · ", details);
+    }
+
+    private static string FormatStorageBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = Math.Max(0, bytes);
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+        return $"{value:0.##} {units[unit]}";
     }
 
     public async Task<string> GetBackupSummaryAsync(CancellationToken ct = default)
