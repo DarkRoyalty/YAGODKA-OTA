@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Security.Cryptography.Ed25519;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
