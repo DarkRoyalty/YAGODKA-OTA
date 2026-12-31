@@ -31,7 +31,7 @@ Or:
 
     dotnet publish .\desktop\Yagodka.Ota.Desktop\Yagodka.Ota.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 
-The EXE is produced under desktop\artifacts\win-x64\YAGODKA OTA.exe. The project embeds ProductName, AssemblyVersion and FileVersion metadata required by the server-side PE inspector.
+The EXE is produced under desktop\artifacts\win-x64\YAGODKA OTA.exe. Set the GitHub repository variable OTA_BUILD_VERSION to a stable three-part version (for example 1.2.3) before each release; the build embeds matching four-part AssemblyVersion and FileVersion metadata required by the server and update client. If the variable is absent, the script falls back to the project default 1.0.0.
 
 The Windows Desktop Build GitHub Actions workflow builds the self-contained EXE and per-user Inno Setup installer when desktop sources change on main. CI artifacts remain unsigned unless protected signing secrets are configured.
 
@@ -63,6 +63,8 @@ The update EXE is moved to the selected destination only after all checks pass. 
 ### Trust pin configuration
 
 Set these GitHub repository **Variables** before building a client that should check updates:
+
+- OTA_BUILD_VERSION — stable three-part application version; increase it for every new published Desktop release.
 
 - OTA_MANIFEST_PUBLIC_KEY_B64 — base64 encoding of the 32-byte Ed25519 public key corresponding to the backend signing seed.
 - OTA_MANIFEST_KEY_ID — the same key identifier as backend OTA_MANIFEST_KEY_ID (default: primary).
