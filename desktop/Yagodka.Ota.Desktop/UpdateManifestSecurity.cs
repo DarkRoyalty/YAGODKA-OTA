@@ -1,149 +1,233 @@
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.Ed25519;
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Yagodka.Ota.Desktop;
 
-/// <summary>
-/// Verifies the detached signature and policy fields of an OTA desktop update manifest.
-/// This component is intentionally not wired to a network updater until the publisher
-/// certificate and permitted download hosts are configured by the release owner.
-/// </summary>
 internal static class UpdateManifestSecurity
 {
     private const long MaximumPackageSizeBytes = 500L * 1024 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    private static readonly JsonDocumentOptions DocumentOptions = new()
     {
-        PropertyNameCaseInsensitive = false
+        AllowTrailingCommas = false,
+        CommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 16
     };
 
     public static VerifiedUpdateManifest Verify(
-        ReadOnlySpan<byte> manifestBytes,
-        string detachedSignatureBase64,
-        string publisherCertificatePem,
+        ReadOnlySpan<byte> envelopeBytes,
+        string expectedKeyId,
+        string pinnedPublicKeyBase64,
         string expectedPublisherThumbprint,
         Version currentVersion,
-        IReadOnlySet<string> allowedDownloadHosts)
+        Uri apiBaseUri,
+        string expectedChannelId)
     {
-        if (manifestBytes.IsEmpty || manifestBytes.Length > 128 * 1024)
-            throw new InvalidDataException("Update manifest size is invalid.");
-        if (string.IsNullOrWhiteSpace(publisherCertificatePem))
-            throw new InvalidOperationException("The trusted update publisher certificate is not configured.");
-        if (string.IsNullOrWhiteSpace(expectedPublisherThumbprint))
-            throw new InvalidOperationException("The trusted update publisher thumbprint is not configured.");
-        if (allowedDownloadHosts is null || allowedDownloadHosts.Count == 0 ||
-            allowedDownloadHosts.Any(string.IsNullOrWhiteSpace))
-            throw new InvalidOperationException("At least one explicit update download host must be allowlisted.");
-        if (string.IsNullOrWhiteSpace(detachedSignatureBase64))
-            throw new CryptographicException("The update manifest signature is missing.");
-        // A 2048-bit RSA signature is 256 bytes; keep a strict upper bound before decoding.
-        if (detachedSignatureBase64.Length > 24 * 1024)
-            throw new CryptographicException("The update manifest signature is too large.");
-        if (currentVersion is null)
-            throw new ArgumentNullException(nameof(currentVersion));
+        if (envelopeBytes.IsEmpty || envelopeBytes.Length > 128 * 1024)
+            throw new InvalidDataException("Update manifest envelope size is invalid.");
+        if (string.IsNullOrWhiteSpace(expectedKeyId) ||
+            string.IsNullOrWhiteSpace(pinnedPublicKeyBase64) ||
+            string.IsNullOrWhiteSpace(expectedPublisherThumbprint))
+            throw new InvalidOperationException("The update signing key and publisher certificate pins must be configured in the trusted Desktop build.");
+        if (currentVersion is null) throw new ArgumentNullException(nameof(currentVersion));
+        if (apiBaseUri is null) throw new ArgumentNullException(nameof(apiBaseUri));
 
-        using var certificate = X509Certificate2.CreateFromPem(publisherCertificatePem);
-        var actualThumbprint = NormalizeThumbprint(certificate.Thumbprint);
-        var expectedThumbprint = NormalizeThumbprint(expectedPublisherThumbprint);
-        if (!CryptographicOperations.FixedTimeEquals(
-                Convert.FromHexString(actualThumbprint),
-                Convert.FromHexString(expectedThumbprint)))
-            throw new CryptographicException("The update manifest certificate does not match the pinned publisher.");
+        byte[] publicKey;
+        byte[] expectedThumbprint;
+        try
+        {
+            publicKey = Convert.FromBase64String(pinnedPublicKeyBase64);
+            expectedThumbprint = Convert.FromHexString(NormalizeThumbprint(expectedPublisherThumbprint));
+        }
+        catch (FormatException ex)
+        {
+            throw new CryptographicException("The embedded update trust configuration is malformed.", ex);
+        }
+        if (publicKey.Length != 32)
+            throw new CryptographicException("The pinned Ed25519 public key must contain exactly 32 bytes.");
 
-        var now = DateTimeOffset.UtcNow;
-        if (now < certificate.NotBefore.ToUniversalTime() || now > certificate.NotAfter.ToUniversalTime())
-            throw new CryptographicException("The pinned update publisher certificate is outside its validity period.");
+        using var envelope = JsonDocument.Parse(envelopeBytes, DocumentOptions);
+        var root = envelope.RootElement;
+        var keyId = RequiredString(root, "key_id");
+        if (!string.Equals(keyId, expectedKeyId, StringComparison.Ordinal))
+            throw new CryptographicException("The update manifest key ID does not match the pinned key.");
 
-        var keyUsage = certificate.Extensions.OfType<X509KeyUsageExtension>().FirstOrDefault();
-        if (keyUsage is not null && !keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
-            throw new CryptographicException("The pinned publisher certificate does not permit digital signatures.");
-        var enhancedKeyUsage = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
-        if (enhancedKeyUsage is not null &&
-            !enhancedKeyUsage.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == "1.3.6.1.5.5.7.3.3"))
-            throw new CryptographicException("The pinned publisher certificate is not valid for code signing.");
-
+        if (!root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The signed update payload is missing.");
+        var signedPayloadBase64 = RequiredString(root, "signed_payload_b64");
+        var signatureBase64 = RequiredString(root, "signature");
+        byte[] signedPayload;
         byte[] signature;
-        try { signature = Convert.FromBase64String(detachedSignatureBase64); }
-        catch (FormatException ex) { throw new CryptographicException("The update manifest signature is malformed.", ex); }
+        try
+        {
+            signedPayload = Convert.FromBase64String(signedPayloadBase64);
+            signature = Convert.FromBase64String(signatureBase64);
+        }
+        catch (FormatException ex)
+        {
+            throw new CryptographicException("The update manifest signature encoding is invalid.", ex);
+        }
+        if (signature.Length != 64 || signedPayload.Length > 96 * 1024)
+            throw new CryptographicException("The Ed25519 signature or signed payload has an invalid size.");
 
-        using var rsa = certificate.GetRSAPublicKey()
-            ?? throw new CryptographicException("The pinned publisher certificate does not contain an RSA public key.");
-        if (rsa.KeySize < 2048)
-            throw new CryptographicException("The pinned publisher RSA key is too small.");
-        if (!rsa.VerifyData(manifestBytes, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-            throw new CryptographicException("The update manifest signature is invalid.");
+        var canonicalPayload = Canonicalize(payload);
+        if (!CryptographicOperations.FixedTimeEquals(canonicalPayload, signedPayload))
+            throw new CryptographicException("The signed bytes do not match the manifest payload.");
+        if (!Ed25519.Verify(signature, signedPayload, publicKey))
+            throw new CryptographicException("The Ed25519 update manifest signature is invalid.");
 
-        var manifest = JsonSerializer.Deserialize<UpdateManifest>(manifestBytes, JsonOptions)
-            ?? throw new InvalidDataException("The update manifest is empty.");
-        if (!Version.TryParse(manifest.Version, out var releaseVersion) || releaseVersion <= currentVersion)
+        if (RequiredInt64(payload, "manifest_version") != 1)
+            throw new InvalidDataException("Unsupported update manifest version.");
+        var channelId = RequiredString(payload, "channel_id");
+        if (!string.Equals(channelId, expectedChannelId, StringComparison.Ordinal))
+            throw new InvalidDataException("The update manifest belongs to a different release channel.");
+        if (RequiredString(payload, "artifact_type") != "windows-exe" ||
+            RequiredString(payload, "architecture") != "x64" ||
+            RequiredString(payload, "variant") != "windows-x64")
+            throw new InvalidDataException("The update is not a Windows x64 EXE artifact.");
+
+        var artifactId = RequiredString(payload, "artifact_id");
+        if (!Guid.TryParse(artifactId, out _))
+            throw new InvalidDataException("The update artifact ID is invalid.");
+        if (!string.Equals(RequiredString(payload, "package_id"), "YAGODKA OTA", StringComparison.Ordinal))
+            throw new InvalidDataException("The update package product identity is invalid.");
+
+        var versionText = RequiredString(payload, "version_name");
+        if (!Version.TryParse(versionText, out var releaseVersion) || releaseVersion <= currentVersion)
             throw new InvalidDataException("The update version is invalid or is not newer than the installed version.");
-        if (!Version.TryParse(manifest.MinimumSupportedVersion, out var minimumVersion) || minimumVersion > releaseVersion)
-            throw new InvalidDataException("The minimum supported desktop version is invalid.");
-        if (currentVersion < minimumVersion)
-            throw new InvalidOperationException("This update requires a newer supported desktop baseline.");
+        if (RequiredInt64(payload, "version_code") < 1)
+            throw new InvalidDataException("The update version code is invalid.");
 
-        if (!Uri.TryCreate(manifest.DownloadUrl, UriKind.Absolute, out var downloadUri) ||
-            downloadUri.Scheme != Uri.UriSchemeHttps ||
-            downloadUri.Port != 443 ||
-            !string.IsNullOrEmpty(downloadUri.UserInfo) ||
-            !string.IsNullOrEmpty(downloadUri.Fragment) ||
-            !allowedDownloadHosts.Any(host => string.Equals(host, downloadUri.IdnHost, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("The update download URL is not HTTPS or its host is not allowlisted.");
+        var publisherThumbprint = NormalizeThumbprint(RequiredString(payload, "publisher_thumbprint"));
+        var actualThumbprint = Convert.FromHexString(publisherThumbprint);
+        if (!CryptographicOperations.FixedTimeEquals(actualThumbprint, expectedThumbprint))
+            throw new CryptographicException("The EXE publisher in the signed manifest does not match the pinned certificate.");
 
-        if (manifest.SizeBytes is < 1 or > MaximumPackageSizeBytes)
+        var sizeBytes = RequiredInt64(payload, "size_bytes");
+        if (sizeBytes is < 1 or > MaximumPackageSizeBytes)
             throw new InvalidDataException("The update package size is outside the permitted range.");
-        if (string.IsNullOrWhiteSpace(manifest.Sha256) || manifest.Sha256.Length != 64 || !manifest.Sha256.All(Uri.IsHexDigit))
+        var sha256 = RequiredString(payload, "sha256");
+        if (sha256.Length != 64 || !sha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("The update package SHA-256 value is invalid.");
-        if (string.IsNullOrWhiteSpace(manifest.PublisherThumbprint) ||
-            !string.Equals(
-                NormalizeThumbprint(manifest.PublisherThumbprint),
-                expectedThumbprint,
-                StringComparison.Ordinal))
-            throw new CryptographicException("The package publisher does not match the pinned update publisher.");
-        if (string.IsNullOrWhiteSpace(manifest.ReleaseNotes) || manifest.ReleaseNotes.Length > 12000)
-            throw new InvalidDataException("Update release notes are missing or too long.");
-        if (manifest.PublishedAtUtc == default || manifest.PublishedAtUtc > now.AddMinutes(5))
-            throw new InvalidDataException("The update publication timestamp is missing or is in the future.");
+
+        var downloadPath = RequiredString(payload, "download_path");
+        var expectedPath = $"/api/v1/artifacts/{artifactId}/download";
+        if (!string.Equals(downloadPath, expectedPath, StringComparison.Ordinal))
+            throw new InvalidDataException("The signed update download path is invalid.");
+        var downloadUri = new Uri(apiBaseUri, downloadPath);
+        if (downloadUri.Scheme != apiBaseUri.Scheme ||
+            !string.Equals(downloadUri.IdnHost, apiBaseUri.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+            downloadUri.Port != apiBaseUri.Port ||
+            !string.IsNullOrEmpty(downloadUri.UserInfo) ||
+            !string.IsNullOrEmpty(downloadUri.Query) ||
+            !string.IsNullOrEmpty(downloadUri.Fragment) ||
+            (downloadUri.Scheme != Uri.UriSchemeHttps && !(downloadUri.Scheme == Uri.UriSchemeHttp && downloadUri.IsLoopback)))
+            throw new InvalidDataException("The update download URI is not on the configured API origin.");
+
+        var generatedAt = DateTimeOffset.Parse(RequiredString(payload, "generated_at"), System.Globalization.CultureInfo.InvariantCulture);
+        var now = DateTimeOffset.UtcNow;
+        if (generatedAt == default || generatedAt > now.AddMinutes(5))
+            throw new InvalidDataException("The update manifest timestamp is invalid or in the future.");
+
+        if (payload.TryGetProperty("rollout", out var rollout) &&
+            rollout.ValueKind == JsonValueKind.Object &&
+            rollout.TryGetProperty("status", out var rolloutStatus) &&
+            rolloutStatus.ValueKind == JsonValueKind.String &&
+            rolloutStatus.GetString() == "paused")
+            throw new InvalidOperationException("The staged rollout is paused; this update is temporarily unavailable.");
 
         return new VerifiedUpdateManifest(
-            releaseVersion,
-            downloadUri,
-            manifest.Sha256.ToLowerInvariant(),
-            manifest.SizeBytes,
-            minimumVersion,
-            manifest.PublisherThumbprint,
-            manifest.ReleaseNotes,
-            manifest.PublishedAtUtc);
+            channelId, artifactId, releaseVersion, downloadUri,
+            sha256.ToLowerInvariant(), sizeBytes, publisherThumbprint, generatedAt);
+    }
+
+    private static string RequiredString(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(value.GetString()))
+            throw new InvalidDataException($"The update manifest field '{property}' is missing or invalid.");
+        return value.GetString()!;
+    }
+
+    private static long RequiredInt64(JsonElement element, string property)
+    {
+        if (!element.TryGetProperty(property, out var value) ||
+            value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetInt64(out var number))
+            throw new InvalidDataException($"The update manifest field '{property}' is missing or invalid.");
+        return number;
     }
 
     private static string NormalizeThumbprint(string value)
     {
         var normalized = new string(value.Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
         if (normalized.Length != 40)
-            throw new InvalidDataException("A SHA-1 certificate thumbprint must contain exactly 40 hexadecimal characters.");
+            throw new InvalidDataException("The pinned SHA-1 certificate thumbprint must contain exactly 40 hexadecimal characters.");
         return normalized;
+    }
+
+    private static byte[] Canonicalize(JsonElement element)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions
+        {
+            Indented = false,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        }))
+        {
+            WriteCanonical(writer, element);
+        }
+        return stream.ToArray();
+    }
+
+    private static void WriteCanonical(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteCanonical(writer, property.Value);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray()) WriteCanonical(writer, item);
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                writer.WriteStringValue(element.GetString());
+                break;
+            case JsonValueKind.Number:
+                writer.WriteRawValue(element.GetRawText(), skipInputValidation: false);
+                break;
+            case JsonValueKind.True:
+                writer.WriteBooleanValue(true);
+                break;
+            case JsonValueKind.False:
+                writer.WriteBooleanValue(false);
+                break;
+            case JsonValueKind.Null:
+                writer.WriteNullValue();
+                break;
+            default:
+                throw new InvalidDataException("The update manifest contains an unsupported JSON value.");
+        }
     }
 }
 
-internal sealed class UpdateManifest
-{
-    [JsonPropertyName("version")] public string Version { get; set; } = "";
-    [JsonPropertyName("download_url")] public string DownloadUrl { get; set; } = "";
-    [JsonPropertyName("sha256")] public string Sha256 { get; set; } = "";
-    [JsonPropertyName("size_bytes")] public long SizeBytes { get; set; }
-    [JsonPropertyName("minimum_supported_version")] public string MinimumSupportedVersion { get; set; } = "";
-    [JsonPropertyName("publisher_thumbprint")] public string PublisherThumbprint { get; set; } = "";
-    [JsonPropertyName("release_notes")] public string ReleaseNotes { get; set; } = "";
-    [JsonPropertyName("published_at_utc")] public DateTimeOffset PublishedAtUtc { get; set; }
-}
-
 internal sealed record VerifiedUpdateManifest(
+    string ChannelId,
+    string ArtifactId,
     Version Version,
     Uri DownloadUri,
     string Sha256,
     long SizeBytes,
-    Version MinimumSupportedVersion,
     string PublisherThumbprint,
-    string ReleaseNotes,
-    DateTimeOffset PublishedAtUtc);
+    DateTimeOffset GeneratedAt);
