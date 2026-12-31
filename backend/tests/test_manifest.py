@@ -43,6 +43,7 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
     (tmp_path / "manifest-test.exe").write_bytes(artifact_bytes)
     with SessionLocal() as db:
         db.query(Publication).delete()
+        db.query(RolloutState).delete()
         for channel in db.query(ChannelRecord).all():
             channel.current_build_id = None
         db.commit()
