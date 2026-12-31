@@ -106,11 +106,15 @@
                   <CheckBox x:Name="MinimizeToTrayCheck" Content="Hide in notification area when minimized" IsChecked="True" Foreground="#FFF7EFF8" Margin="0,8"/>
                   <Button Content="Save preferences" Click="SaveSettings_Click" Background="#FF8E2ACB" HorizontalAlignment="Left" Margin="0,18,0,0"/>
                   <TextBlock x:Name="SettingsSaveStatus" Foreground="#FFFF72C9" Margin="0,12,0,0"/>
+                  <TextBlock Text="Signed Windows updates" FontSize="18" FontWeight="SemiBold" Margin="0,28,0,8"/>
+                  <TextBlock Text="Checks the stable Windows x64 channel using the pinned Ed25519 manifest key, then downloads only after signature verification. The EXE is checked for SHA-256, Authenticode trust, publisher pin and version resources. It is never executed or installed automatically." Foreground="#FFB6A8BA" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                  <Button x:Name="CheckUpdateButton" Content="Check and download verified update…" Click="CheckUpdate_Click" HorizontalAlignment="Left" Background="#FF8E2ACB"/>
+                  <TextBlock x:Name="UpdateStatusLabel" Text="Update trust configuration: not checked." Foreground="#FFFF82C7" TextWrapping="Wrap" Margin="0,10,0,0"/>
                   <TextBlock Text="Connection diagnostics" FontSize="18" FontWeight="SemiBold" Margin="0,28,0,8"/>
                   <TextBlock Text="Check API metadata, database readiness and server response time. The database probe is read-only and does not change account or server settings." Foreground="#FFB6A8BA" TextWrapping="Wrap" Margin="0,0,0,10"/>
                   <Button Content="Run connection diagnostics" Click="RunDiagnostics_Click" HorizontalAlignment="Left"/>
                   <TextBlock x:Name="DiagnosticsResult" Text="Not checked yet." Foreground="#FFFF72C9" TextWrapping="Wrap" Margin="0,10,0,0"/>
-                  <TextBlock Text="Automatic updates remain disabled until a trusted publisher certificate thumbprint and signed update policy are configured." Foreground="#FF8E8193" TextWrapping="Wrap" Margin="0,20,0,0"/>
+                  <TextBlock Text="Automatic installation and self-replacement remain disabled. Updates are manually checked, downloaded and verified before the EXE is handed to you." Foreground="#FF8E8193" TextWrapping="Wrap" Margin="0,20,0,0"/>
                   <TextBlock Text="YAGODKA OTA Desktop · 1.0.0" Foreground="#FF8E8193" Margin="0,24,0,0"/>
                 </StackPanel>
               </Border>
