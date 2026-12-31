@@ -98,6 +98,16 @@ public sealed class OtaApiClient : IDisposable
         return await ReadAsync<JsonElement>(response, ct);
     }
 
+    public async Task<string> GetDatabaseReadinessAsync(CancellationToken ct = default)
+    {
+        using var response = await _http.GetAsync(Url("health/ready"), ct);
+        if (response.StatusCode == HttpStatusCode.OK)
+            return "Available";
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+            return "Unavailable";
+        throw new HttpRequestException($"Readiness endpoint returned HTTP {(int)response.StatusCode}.");
+    }
+
     private async Task<T?> GetJsonAsync<T>(string path, CancellationToken ct = default)
     {
         using var response = await _http.GetAsync(Url(path), ct);
