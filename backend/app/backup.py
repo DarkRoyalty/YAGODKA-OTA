@@ -739,10 +739,8 @@ def verify_restored_system() -> dict:
         users = session.scalars(select(AdminUser)).all()
 
         required_channels = {
-            "stable-akane": ("stable", "akane"),
-            "stable-vk-stock": ("stable", "vk-stock"),
-            "beta-akane": ("beta", "akane"),
-            "beta-vk-stock": ("beta", "vk-stock"),
+            "stable-windows-x64": ("stable", "windows-x64"),
+            "beta-windows-x64": ("beta", "windows-x64"),
         }
         missing_channels = sorted(set(required_channels) - set(channels))
         invalid_channels = [
@@ -755,8 +753,9 @@ def verify_restored_system() -> dict:
             blockers.append("One or more required release channels are missing.")
         if invalid_channels:
             blockers.append("One or more required release channels have an unexpected track or variant.")
+        windows_channels = {key: value for key, value in channels.items() if value.variant == "windows-x64"}
         channel_pointer_errors = [
-            item.id for item in channels.values()
+            item.id for item in windows_channels.values()
             if item.current_build_id is not None and (
                 item.current_build_id not in builds or builds[item.current_build_id].variant != item.variant
             )
@@ -764,7 +763,7 @@ def verify_restored_system() -> dict:
         if channel_pointer_errors:
             blockers.append("One or more channel publication pointers reference a missing or wrong-variant build.")
         checks["channels"] = {
-            "count": len(channels), "required": len(required_channels),
+            "count": len(windows_channels), "required": len(required_channels),
             "missing_required": len(missing_channels), "invalid_definitions": len(invalid_channels),
             "invalid_current_build_pointers": len(channel_pointer_errors),
         }
@@ -773,7 +772,9 @@ def verify_restored_system() -> dict:
         artifact_size_mismatches = 0
         artifact_hash_mismatches = 0
         artifact_verified = 0
-        for build in builds.values():
+        windows_builds = {key: value for key, value in builds.items() if value.artifact_kind == "windows-exe"}
+        legacy_artifact_count = len(builds) - len(windows_builds)
+        for build in windows_builds.values():
             artifact = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
             if not artifact["available"]:
                 artifact_missing += 1
@@ -785,14 +786,15 @@ def verify_restored_system() -> dict:
                 if artifact["size_matches"] and artifact["sha256_matches"]:
                     artifact_verified += 1
         if artifact_missing:
-            blockers.append("One or more registered APK artifacts are unavailable in storage.")
+            blockers.append("One or more registered Windows EXE artifacts are unavailable in storage.")
         if artifact_size_mismatches:
-            blockers.append("One or more stored APK artifacts have an unexpected size.")
+            blockers.append("One or more stored Windows EXE artifacts have an unexpected size.")
         if artifact_hash_mismatches:
-            blockers.append("One or more stored APK artifacts do not match their registered SHA-256.")
+            blockers.append("One or more stored Windows EXE artifacts do not match their registered SHA-256.")
         checks["artifact_storage"] = {
-            "registered": len(builds),
+            "registered": len(windows_builds),
             "verified": artifact_verified,
+            "legacy_artifacts_ignored": legacy_artifact_count,
             "missing_or_unavailable": artifact_missing,
             "size_mismatches": artifact_size_mismatches,
             "sha256_mismatches": artifact_hash_mismatches,
@@ -801,6 +803,8 @@ def verify_restored_system() -> dict:
         publication_errors = 0
         for item in publications:
             channel = channels.get(item.channel_id)
+            if channel is None or channel.variant != "windows-x64":
+                continue
             build = builds.get(item.build_id)
             previous_exists = item.previous_build_id is None or item.previous_build_id in builds
             if channel is None or build is None or not previous_exists:
@@ -818,6 +822,8 @@ def verify_restored_system() -> dict:
         valid_stages = {"internal": 0, "5": 5, "25": 25, "50": 50, "100": 100}
         for item in rollouts:
             channel = channels.get(item.channel_id)
+            if channel is None or channel.variant != "windows-x64":
+                continue
             build = builds.get(item.build_id)
             if (channel is None or build is None or channel.variant != build.variant
                     or item.stage not in valid_stages or item.percent != valid_stages.get(item.stage)
@@ -834,14 +840,17 @@ def verify_restored_system() -> dict:
             "publication_mismatches": rollout_current_mismatches,
         }
 
-        telemetry_count = session.scalar(select(func.count()).select_from(RolloutTelemetry)) or 0
+        telemetry_count = session.scalar(
+            select(func.count()).select_from(RolloutTelemetry)
+            .join(ChannelRecord, RolloutTelemetry.channel_id == ChannelRecord.id)
+            .where(ChannelRecord.variant == "windows-x64")
+        ) or 0
         telemetry_errors = session.scalar(
             select(func.count()).select_from(RolloutTelemetry)
-            .outerjoin(ChannelRecord, RolloutTelemetry.channel_id == ChannelRecord.id)
+            .join(ChannelRecord, RolloutTelemetry.channel_id == ChannelRecord.id)
             .outerjoin(Build, RolloutTelemetry.artifact_id == Build.id)
-            .where(or_(
-                ChannelRecord.id.is_(None), Build.id.is_(None),
-                ChannelRecord.variant != Build.variant,
+            .where(ChannelRecord.variant == "windows-x64", or_(
+                Build.id.is_(None), ChannelRecord.variant != Build.variant,
                 RolloutTelemetry.event.notin_(("downloaded", "installed", "failed")),
             ))
         ) or 0
