@@ -393,6 +393,35 @@ public partial class MainWindow : Window
         BackupVerifyLabel.Text = $"Loaded {archives.Count} archives";
     });
 
+    private async void SystemIntegrity_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        if (_api is null) return;
+        var result = await _api.GetSystemIntegrityAsync();
+        var status = result.TryGetProperty("status", out var statusValue) ? statusValue.ToString().ToUpperInvariant() : "UNKNOWN";
+        var lines = new List<string> { $"SYSTEM INTEGRITY: {status}", "Read-only audit · no data changed" };
+        if (result.TryGetProperty("checks", out var checks) && checks.ValueKind == System.Text.Json.JsonValueKind.Object)
+        {
+            foreach (var section in checks.EnumerateObject())
+            {
+                var values = section.Value.EnumerateObject()
+                    .Where(item => item.Value.ValueKind is System.Text.Json.JsonValueKind.Number or System.Text.Json.JsonValueKind.String)
+                    .Select(item => $"{item.Name}={item.Value}")
+                    .ToArray();
+                if (values.Length > 0) lines.Add($"{section.Name}: {string.Join(" · ", values)}");
+            }
+        }
+        foreach (var section in new[] { "blockers", "warnings" })
+        {
+            if (!result.TryGetProperty(section, out var entries) || entries.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            foreach (var entry in entries.EnumerateArray())
+                if (entry.ValueKind == System.Text.Json.JsonValueKind.String)
+                    lines.Add($"{(section == "blockers" ? "BLOCKER" : "WARNING")}: {entry.GetString()}");
+        }
+        BackupVerifyLabel.Text = $"System: {status}";
+        MessageBox.Show(this, string.Join(Environment.NewLine, lines), "YAGODKA OTA · System integrity",
+            MessageBoxButton.OK, status == "BLOCKED" ? MessageBoxImage.Warning : MessageBoxImage.Information);
+    });
+
     private async void VerifyBackup_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         if (_api is null) return;
