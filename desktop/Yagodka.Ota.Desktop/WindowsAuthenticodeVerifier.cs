@@ -95,8 +95,8 @@ internal static class WindowsAuthenticodeVerifier
             if (keyUsage is not null && !keyUsage.KeyUsages.HasFlag(X509KeyUsageFlags.DigitalSignature))
                 throw new System.Security.Cryptography.CryptographicException("The downloaded EXE certificate does not permit digital signatures.");
             var eku = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault();
-            if (eku is not null && !eku.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == "1.3.6.1.5.5.7.3.3"))
-                throw new System.Security.Cryptography.CryptographicException("The downloaded EXE certificate is not valid for code signing.");
+            if (eku is null || !eku.EnhancedKeyUsages.Cast<Oid>().Any(oid => oid.Value == "1.3.6.1.5.5.7.3.3"))
+                throw new System.Security.Cryptography.CryptographicException("The downloaded EXE certificate must explicitly allow code signing.");
 
             var versionInfo = FileVersionInfo.GetVersionInfo(fullPath);
             if (!string.Equals(versionInfo.ProductName, expectedProductName, StringComparison.Ordinal) ||
