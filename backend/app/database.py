@@ -16,10 +16,8 @@ def initialize_database() -> None:
     """Seed required release channels after schema migrations have been applied."""
     with SessionLocal() as session:
         defaults = (
-            ("stable-akane", "stable", "akane"),
-            ("stable-vk-stock", "stable", "vk-stock"),
-            ("beta-akane", "beta", "akane"),
-            ("beta-vk-stock", "beta", "vk-stock"),
+            ("stable-windows-x64", "stable", "windows-x64"),
+            ("beta-windows-x64", "beta", "windows-x64"),
         )
         for channel_id, track, variant in defaults:
             if session.get(ChannelRecord, channel_id) is None:
