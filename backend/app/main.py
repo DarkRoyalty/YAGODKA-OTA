@@ -885,7 +885,7 @@ def get_build(build_id: str, db: Session = Depends(get_db)) -> Build:
 @app.post("/api/v1/builds", response_model=BuildSummary, status_code=201)
 async def upload_build(variant: Variant = Form(default="windows-x64"), file: UploadFile = File(...),
                        user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)) -> Build:
-    original_name = Path((file.filename or "upload.exe").replace("\\\\", "/")).name
+    original_name = Path((file.filename or "upload.exe").replace("\\", "/")).name
     if not original_name.lower().endswith(".exe"):
         raise HTTPException(status_code=415, detail="Only Windows .exe artifacts are accepted")
     if MAX_UPLOAD_BYTES < 1:
