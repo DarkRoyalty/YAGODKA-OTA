@@ -51,6 +51,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  restore:
+    extends:
+      service: backup
+    profiles: ["maintenance"]
+    restart: "no"
+    command: ["python", "-m", "app.backup_cli"]
+    volumes:
+      - apk_storage:/var/lib/yagodka-ota/apks
+      - ota_backups:/var/lib/yagodka-ota/backups
   api:
     build:
       context: ./backend
