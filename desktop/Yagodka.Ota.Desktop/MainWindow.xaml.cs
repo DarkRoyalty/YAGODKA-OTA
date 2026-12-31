@@ -86,7 +86,7 @@ public partial class MainWindow : Window
         AdminsNavButton.Visibility = Visibility.Collapsed;
         VerifyBackupButton.Visibility = Visibility.Collapsed;
         PreflightBackupButton.Visibility = Visibility.Collapsed;
-        ImportApkButton.Visibility = Visibility.Collapsed;
+        ImportExeButton.Visibility = Visibility.Collapsed;
         PublishButton.Visibility = Visibility.Collapsed;
         RollbackChannelButton.Visibility = Visibility.Collapsed;
         ImportGitHubButton.Visibility = Visibility.Collapsed;
@@ -176,7 +176,7 @@ public partial class MainWindow : Window
         AdminsNavButton.Visibility = _api.Identity?.Role == "owner" ? Visibility.Visible : Visibility.Collapsed;
         VerifyBackupButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         PreflightBackupButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
-        ImportApkButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
+        ImportExeButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         PublishButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         RollbackChannelButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         ImportGitHubButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
@@ -259,6 +259,46 @@ public partial class MainWindow : Window
         SettingsSaveStatus.Text = "";
         ShowPage("Settings");
     }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        var address = SettingsApiAddressBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(address))
+            throw new InvalidOperationException("Enter the HTTPS OTA API address in Desktop settings.");
+        using var updater = new OtaApiClient(address);
+        var currentVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version
+            ?? throw new InvalidOperationException("The installed Desktop version could not be determined.");
+        UpdateStatusLabel.Text = "Verifying the signed stable Windows x64 manifest…";
+        var update = await updater.CheckForUpdateAsync("stable-windows-x64", currentVersion);
+        var prompt = $"A verified release is available.\n\nInstalled: {currentVersion}\nAvailable: {update.Version}\nChannel: {update.ChannelId}\nSize: {update.SizeBytes:N0} bytes\n\nChoose where to save the EXE. It will not be launched or installed.";
+        if (MessageBox.Show(this, prompt, "YAGODKA OTA update", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK)
+        {
+            UpdateStatusLabel.Text = $"Verified update {update.Version} is available; download cancelled.";
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save verified YAGODKA OTA update",
+            FileName = $"YAGODKA-OTA-{update.Version}-x64.exe",
+            DefaultExt = ".exe",
+            AddExtension = true,
+            Filter = "Windows executable (*.exe)|*.exe",
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            UpdateStatusLabel.Text = "Update download cancelled.";
+            return;
+        }
+
+        UpdateStatusLabel.Text = "Downloading and verifying SHA-256 and Authenticode…";
+        await updater.DownloadVerifiedUpdateAsync(update, dialog.FileName);
+        UpdateStatusLabel.Text = $"Verified EXE saved: {dialog.FileName}";
+        MessageBox.Show(this,
+            "The update EXE passed the signed-manifest, SHA-256, Authenticode, publisher and version checks.\n\nIt has only been saved. No program was started or installed.",
+            "Update verified", MessageBoxButton.OK, MessageBoxImage.Information);
+    });
 
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
