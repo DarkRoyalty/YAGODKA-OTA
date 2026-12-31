@@ -14,7 +14,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Administrator sign-in with optional TOTP and automatic return to sign-in after session expiry.
 - Overview, APK registry, artifact download with size and SHA-256 verification, and APK import.
 - GitHub Releases browser and APK import with server-side package/signing-certificate verification.
-- Release channel publication and rollback, with server-side readiness enforcement.
+- Release channel publication and rollback, with server-side readiness enforcement and a system-wide integrity gate that blocks critical registry or APK storage inconsistencies.
 - Staged rollout: internal, 5%, 25%, 50%, 100%; pause/resume/rollback and anonymous telemetry.
 - Owner-only administrator role and account enable/disable management.
 - Self-service MFA enrollment and disable.
@@ -40,7 +40,7 @@ Enter the HTTPS API base address and administrator credentials. The app remember
 
 The API's configured `OTA_ALLOWED_ORIGINS` must include the API origin used by this desktop client, because the native client sends that origin for the existing login/CSRF protections. For example, if the API is served at `https://ota.example.com`, include `https://ota.example.com` in the allowlist. Keep the API behind HTTPS. HTTP is accepted only for localhost development.
 
-The desktop Storage workspace also calls the administrator-authenticated `GET /api/v1/system/integrity` endpoint. It displays aggregate consistency results for channels, publications, rollouts, telemetry, audit history, administrator accounts, MFA decryptability and active sessions without exposing account identifiers or secrets. The backup archive browser requires `GET /api/v1/backups/archives`, `POST /api/v1/backups/verify` and `POST /api/v1/backups/preflight`. Deploy the matching backend update before using these diagnostics in the desktop app.
+The desktop Storage workspace also calls the administrator-authenticated `GET /api/v1/system/integrity` endpoint. It displays aggregate consistency results for channels, publications, rollouts, telemetry, audit history, administrator accounts, MFA decryptability, active sessions and the actual bytes of every registered APK (size and SHA-256), without exposing account identifiers or secrets. Publish and rollback are denied by the backend while critical system-integrity blockers remain. The backup archive browser requires `GET /api/v1/backups/archives`, `POST /api/v1/backups/verify` and `POST /api/v1/backups/preflight`. Deploy the matching backend update before using these diagnostics in the desktop app.
 
 ## Publish a single EXE
 
