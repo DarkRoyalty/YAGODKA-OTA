@@ -23,7 +23,7 @@ from app.database import DATABASE_URL, engine, get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
-from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
+from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact, verify_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
 from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup, verify_restored_system
@@ -368,6 +368,9 @@ def get_signed_manifest(channel_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, channel.current_build_id)
     if build is None or build.variant != channel.variant:
         raise HTTPException(status_code=503, detail="Published artifact registry is inconsistent")
+    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+    if not artifact_check["available"] or not artifact_check["size_matches"] or not artifact_check["sha256_matches"]:
+        raise HTTPException(status_code=503, detail="Published APK failed storage integrity verification")
     private_key = os.getenv("OTA_MANIFEST_PRIVATE_KEY_B64", "").strip()
     if not private_key:
         raise HTTPException(status_code=503, detail="Manifest signing is not configured")
@@ -498,6 +501,7 @@ def release_readiness(
         "signer_matches": False,
         "artifact_present": False,
         "artifact_size_matches": False,
+        "artifact_sha256_matches": False,
     }
     package_setting = "OTA_PACKAGE_ID_AKANE" if channel.variant == "akane" else "OTA_PACKAGE_ID_VK_STOCK"
     certificate_setting = "OTA_CERT_SHA256_AKANE" if channel.variant == "akane" else "OTA_CERT_SHA256_VK_STOCK"
@@ -509,9 +513,10 @@ def release_readiness(
     actual_certificate = (build.signing_certificate_sha256 or "").replace(":", "").upper()
     checks["signer_matches"] = bool(expected_certificate) and actual_certificate == expected_certificate
 
-    present, actual_size = artifact_info(build.storage_key)
-    checks["artifact_present"] = present
-    checks["artifact_size_matches"] = present and actual_size == build.size_bytes
+    artifact_check = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+    checks["artifact_present"] = artifact_check["available"]
+    checks["artifact_size_matches"] = artifact_check["available"] and artifact_check["size_matches"]
+    checks["artifact_sha256_matches"] = artifact_check["available"] and artifact_check["sha256_matches"]
 
     current = db.get(Build, channel.current_build_id) if channel.current_build_id else None
     relation = "first-release"
