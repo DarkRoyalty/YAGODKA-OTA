@@ -4,7 +4,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, create_backup, download_remote_backup, replicate_backup, restore_backup, verify_backup
+from app.backup import BACKUP_DIR, create_backup, download_remote_backup, preflight_restore, replicate_backup, restore_backup, verify_backup
 
 
 def main() -> None:
@@ -15,6 +15,7 @@ def main() -> None:
     parser.add_argument("--replicate", metavar="ARCHIVE", help="verify and copy an archive to the remote S3 vault")
     parser.add_argument("--download-remote", metavar="FILENAME", help="download and verify an archive from the remote S3 vault")
     parser.add_argument("--destination", default="", help="local path for a downloaded remote archive")
+    parser.add_argument("--preflight", metavar="ARCHIVE", help="run read-only restore readiness checks")
     parser.add_argument("--restore", metavar="ARCHIVE", help="preview a database restore")
     parser.add_argument("--apply", action="store_true", help="perform the requested destructive restore")
     parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
@@ -30,6 +31,8 @@ def main() -> None:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         for item in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar")):
             print(f"{item.name}\t{item.stat().st_size} bytes")
+    elif args.preflight:
+        print(preflight_restore(Path(args.preflight)))
     elif args.restore:
         archive_path = Path(args.restore).resolve()
         result = verify_backup(archive_path)
