@@ -110,7 +110,7 @@ def list_releases(limit: int = 20) -> list[dict]:
 
 
 def download_release_asset(asset_id: int, destination, max_bytes: int) -> tuple[str, int, str]:
-    """Download a single APK asset from the configured repository with strict size bounds."""
+    """Download a single Windows EXE asset from the configured repository with strict size bounds."""
     import hashlib
     from pathlib import Path
     from urllib.parse import unquote
@@ -136,12 +136,12 @@ def download_release_asset(asset_id: int, destination, max_bytes: int) -> tuple[
             raise GitHubIntegrationError("GitHub returned invalid asset metadata")
         filename = Path(unquote(str(metadata.get("name", "")))).name
         expected_size = metadata.get("size")
-        if not filename.lower().endswith(".apk"):
-            raise GitHubIntegrationError("Selected GitHub asset is not an APK file")
+        if not filename.lower().endswith(".exe"):
+            raise GitHubIntegrationError("Selected GitHub asset is not a Windows EXE file")
         if not isinstance(expected_size, int) or expected_size < 1:
             raise GitHubIntegrationError("GitHub asset has an invalid size")
         if expected_size > max_bytes:
-            raise GitHubIntegrationError("GitHub APK exceeds the configured upload size limit")
+            raise GitHubIntegrationError("GitHub Windows EXE exceeds the configured upload size limit")
         download_headers = dict(headers)
         download_headers["Accept"] = "application/octet-stream"
         digest = hashlib.sha256()
