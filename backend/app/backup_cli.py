@@ -4,7 +4,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, create_backup, download_remote_backup, preflight_restore, replicate_backup, restore_backup, verify_backup
+from app.backup import BACKUP_DIR, create_backup, download_remote_backup, preflight_restore, replicate_backup, restore_backup, shared_restore_lock, verify_backup
 
 
 def main() -> None:
@@ -21,12 +21,15 @@ def main() -> None:
     parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
     args = parser.parse_args()
     if args.create:
-        path = create_backup()
+        with shared_restore_lock():
+            path = create_backup()
         print(f"Backup created: {path.name} ({path.stat().st_size} bytes)")
     elif args.verify:
         print(verify_backup(Path(args.verify)))
     elif args.replicate:
-        print(replicate_backup(Path(args.replicate)))
+        with shared_restore_lock():
+            result = replicate_backup(Path(args.replicate))
+        print(result)
     elif args.list:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         for item in sorted(BACKUP_DIR.glob("yagodka-ota-*.tar")):
@@ -56,7 +59,9 @@ def main() -> None:
     elif args.download_remote:
         if not args.destination:
             raise SystemExit("--destination is required with --download-remote")
-        print(download_remote_backup(args.download_remote, Path(args.destination)))
+        with shared_restore_lock():
+            result = download_remote_backup(args.download_remote, Path(args.destination))
+        print(result)
     else:
         parser.print_help()
 
