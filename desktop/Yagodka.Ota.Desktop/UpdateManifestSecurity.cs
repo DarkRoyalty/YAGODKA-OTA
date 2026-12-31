@@ -47,7 +47,7 @@ internal static class UpdateManifestSecurity
         if (publicKey.Length != 32)
             throw new CryptographicException("The pinned Ed25519 public key must contain exactly 32 bytes.");
 
-        using var envelope = JsonDocument.Parse(envelopeBytes, DocumentOptions);
+        using var envelope = JsonDocument.Parse(envelopeBytes.ToArray(), DocumentOptions);
         var root = envelope.RootElement;
         var keyId = RequiredString(root, "key_id");
         if (!string.Equals(keyId, expectedKeyId, StringComparison.Ordinal))
