@@ -13,6 +13,7 @@ Self-hosted release control plane for YAGODKA NEXT Android APK updates.
 - Release readiness checks, audited publication/rollback and staged rollout with telemetry and automatic pause thresholds.
 - Ed25519-signed per-channel update manifests.
 - Backup scheduler, local/remote backup replication, strict archive verification and disaster-recovery CLI.
+- Backup health diagnostics verify the newest local archive's manifest and SHA-256 contents, report scheduler freshness and consecutive failures, and compare the latest archive's size/hash metadata with the remote vault. Remote metadata matching is not represented as a full remote read-back verification.
 - Native desktop workspaces for overview, APK registry, GitHub Releases, release channels, rollout, administrators, MFA, audit history, storage and backup archive verification.
 - GitHub Actions workflow for self-contained Windows x64 EXE publishing. See [desktop/README.md](desktop/README.md).
 
@@ -45,6 +46,15 @@ The APK volume is private and is not served as a public static directory. Databa
 - Docker Compose configures the API container healthcheck against `/health/ready`, so an API process with an unavailable database is not reported as healthy.
 
 These endpoints do not replace backup verification, artifact-storage checks, or a full operational monitoring system.
+
+### Backup recovery status
+
+- `GET /api/v1/backups/status` reports a sanitized overall status, local archive count, latest archive integrity result, scheduler freshness/failures, and remote vault replication state.
+- The latest local archive is checked against its embedded manifest and SHA-256 descriptors. A corrupt or unreadable archive is reported as an integrity error.
+- Remote replication status distinguishes an unavailable vault, a missing latest archive, a metadata mismatch and a size/SHA-256 metadata match. The latter is explicitly a metadata check; it is not a full download-and-rehash of the remote object.
+- Scheduler error details are not returned by the status API; only the presence of a recent error is exposed, so command output or credentials cannot leak into the desktop summary.
+- `POST /api/v1/backups/verify` remains the explicit full archive verification action. Backup restore remains a server-side CLI operation.
+
 
 ## Artifact storage diagnostics
 
