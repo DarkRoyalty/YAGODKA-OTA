@@ -24,6 +24,13 @@ if (-not $isccPath) {
     if (Test-Path $candidate) { $isccPath = $candidate }
 }
 if (-not $isccPath) {
+    $programFilesX86 = [Environment]::GetEnvironmentVariable("ProgramFiles(x86)")
+    if ($programFilesX86) {
+        $candidate = Join-Path $programFilesX86 "Inno Setup 6\ISCC.exe"
+        if (Test-Path $candidate) { $isccPath = $candidate }
+    }
+}
+if (-not $isccPath) {
     throw "Inno Setup 6 is required. Install it, then ensure ISCC.exe is on PATH or in Program Files."
 }
 
