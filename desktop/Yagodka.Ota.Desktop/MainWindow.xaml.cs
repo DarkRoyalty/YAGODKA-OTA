@@ -330,36 +330,34 @@ public partial class MainWindow : Window
     });
 
 
-    private async void DownloadApk_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    private async void DownloadExe_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         if (_api is null) return;
-        if (BuildsGrid.SelectedItem is not BuildDto build) throw new InvalidOperationException("Select an APK artifact first.");
-        var dialog = new SaveFileDialog { Filter = "Android package (*.apk)|*.apk", FileName = build.FileName, Title = "Save APK artifact" };
+        if (BuildsGrid.SelectedItem is not BuildDto build) throw new InvalidOperationException("Select a Windows EXE artifact first.");
+        var dialog = new SaveFileDialog { Filter = "Windows executable (*.exe)|*.exe", FileName = build.FileName, Title = "Save Windows EXE artifact" };
         if (dialog.ShowDialog(this) != true) return;
         await _api.DownloadArtifactAsync(build.Id, dialog.FileName, build.Sha256, build.SizeBytes);
         SetStatus($"Downloaded {build.FileName}");
-        MessageBox.Show(this, "APK artifact downloaded.", "Download complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(this, "Windows EXE artifact downloaded and SHA-256 verified.", "Download complete", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
-    private async void UploadApk_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    private async void UploadExe_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         RequireReleaseManager();
-        var dialog = new OpenFileDialog { Filter = "Android package (*.apk)|*.apk", Title = "Select APK to import" };
+        var dialog = new OpenFileDialog { Filter = "Windows executable (*.exe)|*.exe", Title = "Select YAGODKA OTA EXE to import" };
         if (dialog.ShowDialog(this) != true) return;
-        var variantDialog = new VariantPickerWindow { Owner = this };
-        if (variantDialog.ShowDialog() != true) return;
-        await _api!.UploadApkAsync(variantDialog.SelectedVariant, dialog.FileName);
-        NotifyTray("APK imported", $"{System.IO.Path.GetFileName(dialog.FileName)} was verified and added to the registry.");
+        await _api!.UploadExeAsync(dialog.FileName);
+        NotifyTray("EXE imported", $"{System.IO.Path.GetFileName(dialog.FileName)} was verified and added to the registry.");
         await RefreshDataAsync();
-        ShowPage("APK Registry");
-        MessageBox.Show(this, "APK imported and verified. It has not been published.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        ShowPage("EXE Registry");
+        MessageBox.Show(this, "Windows EXE imported, Authenticode-verified and registered. It has not been published.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
     private async void Publish_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         RequireReleaseManager();
         if (ChannelsGrid.SelectedItem is not ChannelDto channel) throw new InvalidOperationException("Select a release channel first.");
-        if (PublishBuildCombo.SelectedValue is not string buildId) throw new InvalidOperationException("Select a compatible APK artifact.");
+        if (PublishBuildCombo.SelectedValue is not string buildId) throw new InvalidOperationException("Select a compatible Windows EXE artifact.");
         var readiness = await _api!.GetReleaseReadinessAsync(channel.Id, buildId);
         if (!readiness.GetProperty("can_publish").GetBoolean())
             throw new InvalidOperationException("Release readiness blocks publication: " + string.Join(", ", readiness.GetProperty("blocking_checks").EnumerateArray().Select(x => x.ToString())));
@@ -559,15 +557,14 @@ public partial class MainWindow : Window
     private async void ImportGitHub_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
     {
         RequireReleaseManager();
-        if (GitHubAssetsGrid.SelectedItem is not GitHubAssetDto asset) throw new InvalidOperationException("Select an APK asset from the release list.");
-        var variant = (GitHubVariantCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "akane";
+        if (GitHubAssetsGrid.SelectedItem is not GitHubAssetDto asset) throw new InvalidOperationException("Select a Windows EXE asset from the release list.");
         var channelId = GitHubChannelCombo.SelectedValue as string;
-        if (channelId is not null && _channels.FirstOrDefault(c => c.Id == channelId)?.Variant != variant)
-            throw new InvalidOperationException("The selected channel does not match the APK variant.");
-        if (MessageBox.Show(this, $"Import {asset.Name} from {asset.Tag}?\nThe server will verify package ID and signing certificate. This does not publish the APK.", "Confirm GitHub import", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        await _api!.ImportGitHubAssetAsync(asset.AssetId, variant, channelId);
+        if (channelId is not null && _channels.FirstOrDefault(c => c.Id == channelId)?.Variant != "windows-x64")
+            throw new InvalidOperationException("The selected channel is not a Windows x64 release channel.");
+        if (MessageBox.Show(this, $"Import {asset.Name} from {asset.Tag}?\nThe server will verify the PE file, Authenticode signature and pinned publisher. This does not publish the EXE.", "Confirm GitHub import", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        await _api!.ImportGitHubAssetAsync(asset.AssetId, channelId);
         await RefreshDataAsync();
-        MessageBox.Show(this, "APK imported and verified. Publication remains a separate action.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(this, "Windows EXE imported and Authenticode-verified. Publication remains a separate action.", "Import complete", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
     private async void RolloutChannel_SelectionChanged(object sender, SelectionChangedEventArgs e)
