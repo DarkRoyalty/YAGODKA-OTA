@@ -21,6 +21,8 @@ public sealed class BuildDto
     [JsonPropertyName("file_name")] public string FileName { get; set; } = "";
     [JsonPropertyName("size_bytes")] public long SizeBytes { get; set; }
     [JsonPropertyName("sha256")] public string Sha256 { get; set; } = "";
+    [JsonPropertyName("artifact_kind")] public string ArtifactKind { get; set; } = "";
+    [JsonPropertyName("publisher_thumbprint")] public string? PublisherThumbprint { get; set; }
     [JsonPropertyName("created_at")] public DateTimeOffset CreatedAt { get; set; }
 }
 public sealed class AuditDto
