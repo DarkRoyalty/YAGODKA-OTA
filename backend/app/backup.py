@@ -17,7 +17,7 @@ from urllib.parse import unquote, urlparse
 from sqlalchemy import select, text
 
 from app.database import DATABASE_URL, SessionLocal, engine
-from app.models import Build
+from app.models import (AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState, RolloutTelemetry)
 from app.upload_storage import _decode_storage_key, _s3_client, open_artifact
 
 BACKUP_DIR = Path(os.getenv("OTA_BACKUP_DIR", "/var/lib/yagodka-ota/backups")).resolve()
@@ -719,6 +719,177 @@ def download_remote_backup(file_name: str, destination: Path) -> Path:
         raise
     finally:
         response["Body"].close()
+
+
+
+def verify_restored_system() -> dict:
+    """Read-only consistency audit for release operations and administrative access."""
+    from app.mfa import decrypt_totp_secret
+
+    blockers: list[str] = []
+    warnings: list[str] = []
+    checks: dict[str, dict] = {}
+    now = datetime.now(timezone.utc)
+
+    with SessionLocal() as session:
+        builds = {item.id: item for item in session.scalars(select(Build)).all()}
+        channels = {item.id: item for item in session.scalars(select(ChannelRecord)).all()}
+        publications = session.scalars(select(Publication)).all()
+        rollouts = session.scalars(select(RolloutState)).all()
+        telemetry = session.scalars(select(RolloutTelemetry)).all()
+        users = session.scalars(select(AdminUser)).all()
+        sessions = session.scalars(select(AdminSession)).all()
+        audit_events = session.scalars(select(AuditEvent)).all()
+
+        required_channels = {
+            "stable-akane": ("stable", "akane"),
+            "stable-vk-stock": ("stable", "vk-stock"),
+            "beta-akane": ("beta", "akane"),
+            "beta-vk-stock": ("beta", "vk-stock"),
+        }
+        missing_channels = sorted(set(required_channels) - set(channels))
+        invalid_channels = [
+            channel_id for channel_id, (track, variant) in required_channels.items()
+            if channel_id in channels and (
+                channels[channel_id].track != track or channels[channel_id].variant != variant
+            )
+        ]
+        if missing_channels:
+            blockers.append("One or more required release channels are missing.")
+        if invalid_channels:
+            blockers.append("One or more required release channels have an unexpected track or variant.")
+        channel_pointer_errors = [
+            item.id for item in channels.values()
+            if item.current_build_id is not None and (
+                item.current_build_id not in builds or builds[item.current_build_id].variant != item.variant
+            )
+        ]
+        if channel_pointer_errors:
+            blockers.append("One or more channel publication pointers reference a missing or wrong-variant build.")
+        checks["channels"] = {
+            "count": len(channels), "required": len(required_channels),
+            "missing_required": len(missing_channels), "invalid_definitions": len(invalid_channels),
+            "invalid_current_build_pointers": len(channel_pointer_errors),
+        }
+
+        publication_errors = 0
+        for item in publications:
+            channel = channels.get(item.channel_id)
+            build = builds.get(item.build_id)
+            previous_exists = item.previous_build_id is None or item.previous_build_id in builds
+            if channel is None or build is None or not previous_exists:
+                publication_errors += 1
+            elif build.variant != channel.variant:
+                publication_errors += 1
+        if publication_errors:
+            blockers.append("Publication history contains missing or cross-variant references.")
+        checks["publication_history"] = {
+            "count": len(publications), "invalid_references": publication_errors,
+        }
+
+        rollout_errors = 0
+        rollout_current_mismatches = 0
+        valid_stages = {"internal": 0, "5": 5, "25": 25, "50": 50, "100": 100}
+        for item in rollouts:
+            channel = channels.get(item.channel_id)
+            build = builds.get(item.build_id)
+            if (channel is None or build is None or channel.variant != build.variant
+                    or item.stage not in valid_stages or item.percent not in {0, 5, 25, 50, 100}
+                    or item.status not in {"active", "paused", "completed", "rolled_back"}):
+                rollout_errors += 1
+            elif item.status != "rolled_back" and channel.current_build_id != item.build_id:
+                rollout_current_mismatches += 1
+        if rollout_errors:
+            blockers.append("Rollout state contains invalid or dangling channel/build references.")
+        if rollout_current_mismatches:
+            warnings.append("Some non-rolled-back rollout states do not match the channel's current publication.")
+        checks["rollouts"] = {
+            "count": len(rollouts), "invalid_references_or_state": rollout_errors,
+            "publication_mismatches": rollout_current_mismatches,
+        }
+
+        telemetry_errors = sum(
+            1 for item in telemetry
+            if item.channel_id not in channels or item.artifact_id not in builds
+            or (item.channel_id in channels and item.artifact_id in builds
+                and channels[item.channel_id].variant != builds[item.artifact_id].variant)
+            or item.event not in {"downloaded", "installed", "failed"}
+        )
+        if telemetry_errors:
+            warnings.append("Rollout telemetry contains invalid or dangling references.")
+        checks["rollout_telemetry"] = {"count": len(telemetry), "invalid_references_or_events": telemetry_errors}
+
+        enabled_owners = sum(1 for item in users if item.role == "owner" and not item.disabled)
+        invalid_users = sum(1 for item in users if item.role not in {"owner", "admin", "viewer"} or not item.password_hash)
+        if enabled_owners == 0:
+            blockers.append("No enabled owner account is present after restoration.")
+        if invalid_users:
+            blockers.append("One or more administrator accounts have invalid role or credential metadata.")
+        mfa_enabled = [item for item in users if item.totp_secret_encrypted]
+        mfa_pending = sum(1 for item in users if item.totp_pending_secret_encrypted)
+        mfa_unreadable = 0
+        for item in mfa_enabled:
+            try:
+                decrypt_totp_secret(item.totp_secret_encrypted)
+            except Exception:
+                mfa_unreadable += 1
+        if mfa_unreadable:
+            blockers.append("One or more enabled MFA secrets cannot be decrypted with the configured server key.")
+        elif mfa_enabled and not os.getenv("OTA_TOTP_ENCRYPTION_KEY", "").strip():
+            blockers.append("MFA is enabled but the server encryption key is not configured.")
+        if mfa_pending:
+            warnings.append("Some administrator accounts have unfinished MFA enrollment.")
+        checks["administrators"] = {
+            "count": len(users), "enabled_owners": enabled_owners, "disabled": sum(1 for item in users if item.disabled),
+            "invalid_accounts": invalid_users, "mfa_enabled": len(mfa_enabled),
+            "mfa_pending": mfa_pending, "mfa_secrets_unreadable": mfa_unreadable,
+        }
+
+        active_sessions = 0
+        invalid_sessions = 0
+        sessions_for_disabled_users = 0
+        for item in sessions:
+            user = next((candidate for candidate in users if candidate.id == item.admin_user_id), None)
+            expires = item.expires_at
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            if item.revoked_at is None and expires > now:
+                active_sessions += 1
+                if user is None:
+                    invalid_sessions += 1
+                elif user.disabled:
+                    sessions_for_disabled_users += 1
+        if invalid_sessions:
+            blockers.append("Active administrator sessions reference missing accounts.")
+        if sessions_for_disabled_users:
+            warnings.append("Active sessions exist for disabled administrator accounts; review session revocation.")
+        checks["sessions"] = {
+            "count": len(sessions), "active": active_sessions,
+            "invalid_active_references": invalid_sessions,
+            "active_for_disabled_users": sessions_for_disabled_users,
+        }
+
+        malformed_audit = sum(
+            1 for item in audit_events
+            if not item.actor or not item.action or not item.target_type or not item.target_id
+        )
+        if malformed_audit:
+            warnings.append("Audit history contains entries with incomplete identifying fields.")
+        latest_audit = max((item.created_at for item in audit_events), default=None)
+        checks["audit_history"] = {
+            "count": len(audit_events), "incomplete_entries": malformed_audit,
+            "latest_event_at": latest_audit.isoformat() if latest_audit else None,
+        }
+
+    status = "blocked" if blockers else "warning" if warnings else "healthy"
+    return {
+        "status": status,
+        "checked_at": now.isoformat(),
+        "checks": checks,
+        "blockers": blockers,
+        "warnings": warnings,
+        "read_only": True,
+    }
 
 
 def restore_backup(path: Path) -> dict:
