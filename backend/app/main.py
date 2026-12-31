@@ -708,8 +708,8 @@ def advance_channel_rollout(channel_id: str, user: AdminUser = Depends(require_a
 def pause_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
                           db: Session = Depends(get_db)):
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
-    if channel is None or state is None:
-        raise HTTPException(status_code=404, detail="Rollout not found")
+    if channel is None or state is None or channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows rollout not found")
     if state.status != "active":
         raise HTTPException(status_code=409, detail="Only an active rollout can be paused")
     state.status = "paused"
@@ -724,8 +724,8 @@ def resume_channel_rollout(channel_id: str, user: AdminUser = Depends(require_ad
                            db: Session = Depends(get_db)):
     require_healthy_release_registry()
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
-    if channel is None or state is None:
-        raise HTTPException(status_code=404, detail="Rollout not found")
+    if channel is None or state is None or channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows rollout not found")
     if state.status != "paused":
         raise HTTPException(status_code=409, detail="Only a paused rollout can be resumed")
     if channel.current_build_id != state.build_id:
@@ -741,8 +741,8 @@ def resume_channel_rollout(channel_id: str, user: AdminUser = Depends(require_ad
 def rollback_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
                              db: Session = Depends(get_db)):
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
-    if channel is None or state is None:
-        raise HTTPException(status_code=404, detail="Rollout not found")
+    if channel is None or state is None or channel.variant != "windows-x64":
+        raise HTTPException(status_code=404, detail="Windows rollout not found")
     if state.status not in {"active", "paused", "completed"}:
         raise HTTPException(status_code=409, detail="This rollout cannot be rolled back")
     rollback_channel(channel_id, user, db)
