@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -14,9 +15,9 @@ from urllib.parse import unquote, urlparse
 
 from sqlalchemy import select
 
-from app.database import DATABASE_URL, SessionLocal
+from app.database import DATABASE_URL, SessionLocal, engine
 from app.models import Build
-from app.upload_storage import open_artifact
+from app.upload_storage import _decode_storage_key, _s3_client, open_artifact
 
 BACKUP_DIR = Path(os.getenv("OTA_BACKUP_DIR", "/var/lib/yagodka-ota/backups")).resolve()
 CHUNK = 1024 * 1024
@@ -237,6 +238,164 @@ def verify_backup(path: Path) -> dict:
             checks.append(entry["path"])
         return {"valid": True, "created_at": manifest["created_at"], "build_count": manifest["build_count"], "verified_files": len(checks)}
 
+
+
+def preflight_restore(path: Path) -> dict:
+    """Read-only restore readiness report; never writes to the target database or artifact store."""
+    path = path.resolve()
+    archive_report = verify_backup(path)
+    with tarfile.open(path, "r:") as archive:
+        manifest, members = _validated_manifest(archive)
+        database = manifest["database"]
+        blockers: list[str] = []
+        warnings: list[str] = []
+        if database.get("engine") != "postgresql" or database.get("format") != "pg_dump-custom":
+            blockers.append("The archive database format is not supported by automated restore.")
+        parsed_target = urlparse(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1))
+        if not parsed_target.scheme.startswith("postgres"):
+            blockers.append("The configured target database is not PostgreSQL.")
+
+        tool_version = None
+        dump_version = None
+        target_version = None
+        tool_path = os.getenv("OTA_PG_RESTORE_PATH", "pg_restore")
+        if database.get("engine") == "postgresql" and database.get("format") == "pg_dump-custom":
+            try:
+                version_result = subprocess.run(
+                    [tool_path, "--version"], check=True, capture_output=True, text=True, timeout=15,
+                )
+                tool_version = version_result.stdout.strip()[:160]
+                version_match = re.search(r"\\b(\\d+)\\.(\\d+)", tool_version)
+                tool_major = int(version_match.group(1)) if version_match else None
+                with tempfile.TemporaryDirectory(prefix="ota-restore-preflight-") as temp_name:
+                    dump_path = Path(temp_name) / "database.dump"
+                    source = archive.extractfile(members["database.dump"])
+                    if source is None:
+                        raise RuntimeError("Database dump entry is unavailable")
+                    with dump_path.open("xb") as output:
+                        shutil.copyfileobj(source, output, CHUNK)
+                    listing = subprocess.run(
+                        [tool_path, "--list", str(dump_path)],
+                        check=True, capture_output=True, text=True, timeout=60,
+                    )
+                    header = listing.stdout + "\\n" + listing.stderr
+                    dump_match = re.search(r"Dumped from database version (\\d+)\\.(\\d+)", header)
+                    if dump_match:
+                        dump_version = f"{dump_match.group(1)}.{dump_match.group(2)}"
+                        dump_major = int(dump_match.group(1))
+                    else:
+                        dump_major = None
+                    if tool_major is not None and dump_major is not None and tool_major < dump_major:
+                        blockers.append("The installed pg_restore is older than the archive's pg_dump version.")
+            except FileNotFoundError:
+                blockers.append("pg_restore is not installed or its configured path is unavailable.")
+            except subprocess.TimeoutExpired:
+                blockers.append("pg_restore preflight exceeded its time limit.")
+            except subprocess.CalledProcessError:
+                blockers.append("pg_restore could not read the database dump.")
+            except Exception:
+                blockers.append("The database dump could not be inspected safely.")
+
+        target_database_status = "unavailable"
+        if parsed_target.scheme.startswith("postgres"):
+            try:
+                with engine.connect() as connection:
+                    target_version = str(connection.execute(text("SHOW server_version")).scalar_one())
+                    target_database_status = "reachable"
+                target_match = re.match(r"\\s*(\\d+)", target_version)
+                dump_match = re.match(r"(\\d+)", dump_version or "")
+                if target_match and dump_match and int(target_match.group(1)) < int(dump_match.group(1)):
+                    blockers.append("The target PostgreSQL server is older than the database dump.")
+            except Exception:
+                blockers.append("The configured target PostgreSQL database is not reachable.")
+        else:
+            blockers.append("The configured target database engine does not match PostgreSQL restore support.")
+
+        artifact_counts = {"present_verified": 0, "missing_will_be_restored": 0}
+        storage_providers: set[str] = set()
+        s3_client = None
+        s3_bucket = None
+        for item in manifest["build_registry"]:
+            try:
+                provider, key = _decode_storage_key(item["storage_key"])
+                storage_providers.add(provider)
+                if provider == "local":
+                    root = Path(os.getenv("APK_STORAGE_DIR", "./private-apk-storage")).resolve()
+                    target = (root / key).resolve()
+                    target.relative_to(root)
+                    if target.is_symlink():
+                        blockers.append("An existing local artifact path is a symbolic link.")
+                        continue
+                    if not target.exists():
+                        artifact_counts["missing_will_be_restored"] += 1
+                        continue
+                    if not target.is_file():
+                        blockers.append("An existing local artifact path is not a regular file.")
+                        continue
+                    digest, size = _sha_file(target)
+                else:
+                    if s3_client is None:
+                        s3_client, s3_bucket = _s3_client()
+                        s3_client.head_bucket(Bucket=s3_bucket)
+                    try:
+                        head = s3_client.head_object(Bucket=s3_bucket, Key=key)
+                    except Exception as exc:
+                        code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+                        if code in {"404", "NoSuchKey", "NotFound"}:
+                            artifact_counts["missing_will_be_restored"] += 1
+                            continue
+                        raise
+                    if int(head.get("ContentLength", -1)) != int(item["size_bytes"]):
+                        blockers.append("An existing remote artifact has a conflicting size.")
+                        continue
+                    existing = s3_client.get_object(Bucket=s3_bucket, Key=key)
+                    digest_builder = hashlib.sha256()
+                    size = 0
+                    try:
+                        while chunk := existing["Body"].read(CHUNK):
+                            digest_builder.update(chunk)
+                            size += len(chunk)
+                    finally:
+                        existing["Body"].close()
+                    digest = digest_builder.hexdigest()
+                if size != int(item["size_bytes"]) or digest != item["sha256"]:
+                    blockers.append("An existing artifact conflicts with the archive registry checksum.")
+                else:
+                    artifact_counts["present_verified"] += 1
+            except Exception:
+                blockers.append("Artifact storage could not be inspected or is unavailable.")
+                break
+
+        if artifact_counts["missing_will_be_restored"]:
+            warnings.append("Some immutable APK objects are missing and would need to be restored before database replacement.")
+        if target_database_status != "reachable":
+            blockers.append("Target database readiness could not be confirmed.")
+        status = "blocked" if blockers else "warning" if warnings else "ready"
+        return {
+            "status": status,
+            "read_only": True,
+            "archive": {
+                "created_at": archive_report["created_at"],
+                "format": manifest["format"],
+                "database_engine": database["engine"],
+                "database_format": database["format"],
+                "build_count": archive_report["build_count"],
+                "verified_files": archive_report["verified_files"],
+            },
+            "compatibility": {
+                "pg_restore": tool_version or "unavailable",
+                "dump_server_version": dump_version or "not detected",
+                "target_server_version": target_version or "unavailable",
+                "target_database": target_database_status,
+            },
+            "artifact_storage": {
+                "providers": sorted(storage_providers),
+                **artifact_counts,
+            },
+            "blockers": sorted(set(blockers)),
+            "warnings": sorted(set(warnings)),
+            "performed_changes": False,
+        }
 
 def _backup_s3_client():
     import boto3
