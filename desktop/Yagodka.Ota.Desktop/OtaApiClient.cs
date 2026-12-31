@@ -268,7 +268,7 @@ public sealed class OtaApiClient : IDisposable
                 while ((read = await source.ReadAsync(buffer, ct)) > 0)
                 {
                     total += read;
-                    if (total > expectedSize) throw new InvalidDataException("Downloaded APK exceeds the registered artifact size.");
+                    if (total > expectedSize) throw new InvalidDataException("Downloaded EXE exceeds the registered artifact size.");
                     digest.AppendData(buffer, 0, read);
                     await destination.WriteAsync(buffer.AsMemory(0, read), ct);
                 }
@@ -276,7 +276,7 @@ public sealed class OtaApiClient : IDisposable
             }
             var actualSha256 = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
             if (total != expectedSize || !string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Downloaded APK failed its registry size or SHA-256 verification.");
+                throw new InvalidDataException("Downloaded EXE failed its registry size or SHA-256 verification.");
             File.Move(partialPath, fullDestinationPath, overwrite: true);
         }
         catch
@@ -286,13 +286,13 @@ public sealed class OtaApiClient : IDisposable
         }
     }
 
-    public async Task UploadApkAsync(string variant, string filePath, CancellationToken ct = default)
+    public async Task UploadExeAsync(string filePath, CancellationToken ct = default)
     {
         using var form = new MultipartFormDataContent();
         await using var stream = File.OpenRead(filePath);
         using var file = new StreamContent(stream);
-        file.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.android.package-archive");
-        form.Add(new StringContent(variant), "variant");
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.microsoft.portable-executable");
+        form.Add(new StringContent("windows-x64"), "variant");
         form.Add(file, "file", Path.GetFileName(filePath));
         using var request = new HttpRequestMessage(HttpMethod.Post, Url("api/v1/builds")) { Content = form };
         request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
@@ -366,7 +366,7 @@ public sealed class OtaApiClient : IDisposable
             foreach (var asset in releaseAssets.EnumerateArray())
             {
                 var name = asset.TryGetProperty("name", out var an) ? an.ToString() : "";
-                if (!name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
                 assets.Add(new GitHubAssetDto(
                     asset.GetProperty("id").GetInt64(), releaseName, tag, name,
                     asset.TryGetProperty("size_bytes", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : 0,
@@ -379,11 +379,11 @@ public sealed class OtaApiClient : IDisposable
     public string GitHubRepository { get; private set; } = "—";
     public void SetMfaEnabled(bool enabled) { if (Identity is not null) Identity = Identity with { MfaEnabled = enabled }; }
 
-    public async Task ImportGitHubAssetAsync(long assetId, string variant, string? channelId, CancellationToken ct = default)
+    public async Task ImportGitHubAssetAsync(long assetId, string? channelId, CancellationToken ct = default)
     {
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(assetId.ToString(System.Globalization.CultureInfo.InvariantCulture)), "asset_id");
-        form.Add(new StringContent(variant), "variant");
+        form.Add(new StringContent("windows-x64"), "variant");
         if (!string.IsNullOrWhiteSpace(channelId)) form.Add(new StringContent(channelId), "channel_id");
         using var request = new HttpRequestMessage(HttpMethod.Post, Url("api/v1/integrations/github/import")) { Content = form };
         request.Headers.TryAddWithoutValidation("X-CSRF-Token", CsrfToken);
