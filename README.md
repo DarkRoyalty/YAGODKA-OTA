@@ -244,10 +244,10 @@ docker compose exec backup python -m app.backup_cli --list
 docker compose exec backup python -m app.backup_cli --verify /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
 
 # Run a read-only restore readiness report (checks pg_restore, target PostgreSQL and APK storage)
-docker compose exec backup python -m app.backup_cli --preflight /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
+docker compose --profile maintenance run --rm restore --preflight /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
 
 # Preview restore (does not change the database)
-docker compose exec backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
+docker compose --profile maintenance run --rm restore --restore /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
 ```
 
 The authenticated Desktop Storage workspace also offers **Preflight restore** for a selected archive. It reports `READY`, `WARNING` or `BLOCKED`, including archive integrity, PostgreSQL tool/server compatibility, target database reachability and existing/missing APK objects. The administrator-only `POST /api/v1/backups/preflight` endpoint is read-only. It never restores data, creates a safety backup, writes to artifact storage or changes the target database. `WARNING` means some APK objects are absent and would need to be restored; `BLOCKED` means a compatibility, connectivity or integrity requirement is not satisfied. A preflight report is not a guarantee that a later maintenance restore will succeed. The restore command intentionally stops at a verified dry-run. A destructive database restore must be performed as a controlled maintenance operation: stop API and backup writers, preserve a pre-restore database snapshot, verify the selected archive, restore PostgreSQL with the matching `pg_restore` version, and restore the corresponding APK storage snapshot before bringing the API back. For local APK storage, preserve the complete `apk_storage` volume together with the database archive. For S3, take a versioned or independently replicated snapshot of the configured artifact prefix. Do not restore only the database while its referenced APK objects are missing. After restoration, run the backup verifier and the release-readiness checks before reopening publishing and rollout controls.
@@ -286,7 +286,7 @@ The authenticated dashboard endpoint `GET /api/v1/backups/status` reports local 
 6. Restore PostgreSQL using `pg_restore` for a PostgreSQL archive (or the SQLite snapshot procedure when the manifest says SQLite). Use a maintenance database and review ownership/schema implications before replacing production data.
 7. Verify every restored artifact against the manifest SHA-256 and size, then start the API and run release-readiness checks before re-enabling publishing or rollout operations.
 
-The restore CLI defaults to a verified **dry-run**. Its archive parser validates the exact manifest-to-file inventory and rejects links, unexpected files, path traversal, duplicate entries and mismatched registry/artifact metadata before it touches storage. Its apply path requires both `--apply --confirm-restore` and the explicit `OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT` environment acknowledgement. It restores missing immutable APK objects first, refuses conflicting existing objects, creates a fresh pre-restore safety backup, and only then invokes `pg_restore`. It supports PostgreSQL-format archives; SQLite archives remain verification-only. Stop API writes and the scheduled worker before applying. This is a controlled operator procedure, not an unattended failover system. Restoring database state without its corresponding APK objects can leave channels pointing at unavailable artifacts.
+The restore CLI defaults to a verified **dry-run**. Its archive parser validates the exact manifest-to-file inventory and rejects links, unexpected files, path traversal, duplicate entries and mismatched registry/artifact metadata before it touches storage. Its apply path requires both `--apply --confirm-restore` and the explicit `OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT` environment acknowledgement. It first acquires an exclusive PostgreSQL advisory maintenance lock, waits for in-flight API requests and scheduled backup work to finish, reruns the read-only preflight, and creates a fresh pre-restore safety backup. It then restores missing immutable APK objects, refuses conflicting existing objects, and only then invokes `pg_restore`. API requests wait while the lock is held; the scheduled backup worker waits on the same lock. The lock is released automatically when the restore process exits, including on failure. It supports PostgreSQL-format archives; SQLite archives remain verification-only. Use the dedicated `restore` Compose service under the `maintenance` profile: it has writable access to the APK and backup volumes, while the always-on backup scheduler retains read-only APK access. This is a controlled operator procedure, not an unattended failover system. Restoring database state without its corresponding APK objects can leave channels pointing at unavailable artifacts.
 
 
 Remote recovery commands:
@@ -296,13 +296,13 @@ Remote recovery commands:
 docker compose run --rm backup python -m app.backup_cli --download-remote yagodka-ota-YYYYMMDDTHHMMSSZ.tar --destination /var/lib/yagodka-ota/backups/recovery.tar
 
 # Preview the complete archive; no changes are made
-docker compose run --rm backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/recovery.tar
+docker compose --profile maintenance run --rm restore --restore /var/lib/yagodka-ota/backups/recovery.tar
 
 # Stop all writers before applying a restore
 docker compose stop api backup
 
 # Explicitly acknowledge database replacement and restore APKs + PostgreSQL
-docker compose run --rm -e OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT backup python -m app.backup_cli --restore /var/lib/yagodka-ota/backups/recovery.tar --apply --confirm-restore
+docker compose --profile maintenance run --rm -e OTA_RESTORE_ACK=I_UNDERSTAND_DATABASE_REPLACEMENT restore --restore /var/lib/yagodka-ota/backups/recovery.tar --apply --confirm-restore
 
 # Start the API and scheduled worker again
 docker compose up -d api backup
