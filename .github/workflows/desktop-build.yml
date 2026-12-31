@@ -19,11 +19,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-      - name: Publish self-contained Windows x64 executable
-        run: dotnet publish desktop/Yagodka.Ota.Desktop/Yagodka.Ota.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/YAGODKA-OTA-win-x64
-      - uses: actions/upload-artifact@v4
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build Windows x64 executable and per-user installer
+        shell: pwsh
+        run: ./desktop/build-installer.ps1
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: YAGODKA-OTA-Windows-x64
-          path: artifacts/YAGODKA-OTA-win-x64/
+          path: |
+            desktop/artifacts/win-x64/YAGODKA OTA.exe
+            desktop/artifacts/installer/YAGODKA-OTA-Setup-x64.exe
           if-no-files-found: error
           retention-days: 30
