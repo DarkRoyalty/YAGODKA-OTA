@@ -286,6 +286,106 @@ public sealed class OtaApiClient : IDisposable
         }
     }
 
+    public async Task<VerifiedUpdateManifest> CheckForUpdateAsync(
+        string channelId,
+        Version currentVersion,
+        CancellationToken ct = default)
+    {
+        UpdateTrustConfiguration.EnsureConfigured();
+        using var response = await _http.GetAsync(
+            Url($"api/v1/manifest/{Uri.EscapeDataString(channelId)}"),
+            HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException(
+                $"Update manifest request failed with HTTP {(int)response.StatusCode}.",
+                null, response.StatusCode);
+        if (response.Content.Headers.ContentLength is > 128 * 1024)
+            throw new InvalidDataException("The update manifest exceeds the permitted size.");
+        await using var source = await response.Content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await source.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > 128 * 1024)
+                throw new InvalidDataException("The update manifest exceeds the permitted size.");
+            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+        }
+        return UpdateManifestSecurity.Verify(
+            buffer.ToArray(),
+            UpdateTrustConfiguration.ManifestKeyId,
+            UpdateTrustConfiguration.ManifestPublicKeyBase64,
+            UpdateTrustConfiguration.PublisherThumbprint,
+            currentVersion,
+            BaseUri,
+            channelId);
+    }
+
+    public async Task DownloadVerifiedUpdateAsync(
+        VerifiedUpdateManifest manifest,
+        string destinationPath,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        if (manifest.DownloadUri.Scheme != BaseUri.Scheme ||
+            !string.Equals(manifest.DownloadUri.IdnHost, BaseUri.IdnHost, StringComparison.OrdinalIgnoreCase) ||
+            manifest.DownloadUri.Port != BaseUri.Port)
+            throw new InvalidDataException("The verified update URL no longer matches the configured API origin.");
+
+        var fullDestinationPath = Path.GetFullPath(destinationPath);
+        var destinationDirectory = Path.GetDirectoryName(fullDestinationPath);
+        if (string.IsNullOrWhiteSpace(destinationDirectory) || !Directory.Exists(destinationDirectory))
+            throw new DirectoryNotFoundException("The selected update destination folder does not exist.");
+        var partialPath = fullDestinationPath + "." + Guid.NewGuid().ToString("N") + ".partial";
+        try
+        {
+            using var response = await _http.GetAsync(
+                manifest.DownloadUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException(
+                    $"Update download failed with HTTP {(int)response.StatusCode}.",
+                    null, response.StatusCode);
+            if (response.Content.Headers.ContentLength is long declared && declared != manifest.SizeBytes)
+                throw new InvalidDataException("The update server returned a size that differs from the signed manifest.");
+
+            await using var source = await response.Content.ReadAsStreamAsync(ct);
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long total = 0;
+            await using (var destination = new FileStream(
+                partialPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                1024 * 1024, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                var chunk = new byte[1024 * 1024];
+                int read;
+                while ((read = await source.ReadAsync(chunk, ct)) > 0)
+                {
+                    total += read;
+                    if (total > manifest.SizeBytes)
+                        throw new InvalidDataException("The downloaded update exceeds the signed size.");
+                    digest.AppendData(chunk, 0, read);
+                    await destination.WriteAsync(chunk.AsMemory(0, read), ct);
+                }
+                await destination.FlushAsync(ct);
+                destination.Flush(flushToDisk: true);
+            }
+
+            var actualHash = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+            if (total != manifest.SizeBytes ||
+                !string.Equals(actualHash, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The downloaded update failed the signed size or SHA-256 check.");
+
+            WindowsAuthenticodeVerifier.Verify(
+                partialPath, manifest.PublisherThumbprint, manifest.Version, "YAGODKA OTA");
+
+            File.Move(partialPath, fullDestinationPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(partialPath); } catch { }
+            throw;
+        }
+    }
+
     public async Task UploadExeAsync(string filePath, CancellationToken ct = default)
     {
         using var form = new MultipartFormDataContent();
