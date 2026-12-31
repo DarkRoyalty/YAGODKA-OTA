@@ -173,6 +173,7 @@ def create_backup() -> Path:
                         "variant": b.variant, "package_id": b.package_id, "file_name": b.file_name,
                         "storage_key": b.storage_key, "size_bytes": b.size_bytes, "sha256": b.sha256,
                         "signing_certificate_sha256": b.signing_certificate_sha256,
+                        "artifact_kind": b.artifact_kind, "publisher_thumbprint": b.publisher_thumbprint,
                         "created_at": b.created_at.isoformat(),
                     } for b in builds
                 ]
