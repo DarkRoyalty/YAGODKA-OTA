@@ -75,7 +75,7 @@ def status() -> dict:
         usage = shutil.disk_usage(root)
         writable = _local_write_probe(root)
         artifacts = [
-            path for path in root.glob("*.apk")
+            path for path in root.glob("*.exe")
             if path.is_file() and not path.is_symlink()
         ]
         stored_bytes = 0
