@@ -286,14 +286,55 @@ def replicate_backup(path: Path) -> dict:
 
 
 def backup_status() -> dict:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    archives = sorted(BACKUP_DIR.glob("yagodka-ota-*.tar"), key=lambda item: item.stat().st_mtime, reverse=True)
+    """Return sanitized local integrity, scheduler freshness and remote replication status."""
+    archives = []
+    directory_error = False
+    try:
+        if BACKUP_DIR.is_dir():
+            archives = sorted(
+                (
+                    item for item in BACKUP_DIR.glob("yagodka-ota-*.tar")
+                    if item.is_file() and not item.is_symlink()
+                ),
+                key=lambda item: item.stat(follow_symlinks=False).st_mtime,
+                reverse=True,
+            )
+    except OSError:
+        directory_error = True
+
     latest = None
+    local_integrity = {"status": "unavailable" if directory_error else "no_archives", "verified": False}
+    latest_hash = None
+    latest_size = None
     if archives:
         item = archives[0]
-        latest = {"file_name": item.name, "size_bytes": item.stat().st_size, "modified_at": datetime.fromtimestamp(item.stat().st_mtime, timezone.utc).isoformat()}
-    remote = {"configured": bool(os.getenv("OTA_BACKUP_S3_BUCKET", "").strip()), "connected": False, "latest_present": None}
+        try:
+            stat = item.stat(follow_symlinks=False)
+            latest = {
+                "file_name": item.name,
+                "size_bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            }
+            latest_hash, latest_size = _sha_file(item)
+            report = verify_backup(item)
+            local_integrity = {
+                "status": "verified",
+                "verified": True,
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "verified_files": report["verified_files"],
+                "build_count": report["build_count"],
+            }
+        except Exception:
+            local_integrity = {"status": "invalid", "verified": False}
+
+    remote = {
+        "configured": bool(os.getenv("OTA_BACKUP_S3_BUCKET", "").strip()),
+        "connected": False,
+        "latest_present": None,
+        "replication_status": "not_configured",
+    }
     if remote["configured"]:
+        remote["replication_status"] = "unavailable"
         try:
             client, bucket = _backup_s3_client()
             client.head_bucket(Bucket=bucket)
@@ -303,51 +344,108 @@ def backup_status() -> dict:
                 key = f"{prefix}/{latest['file_name']}" if prefix else latest["file_name"]
                 try:
                     head = client.head_object(Bucket=bucket, Key=key)
-                    local_hash, local_size = _sha_file(BACKUP_DIR / latest["file_name"])
-                    remote["latest_present"] = (
-                        int(head.get("ContentLength", -1)) == local_size
-                        and head.get("Metadata", {}).get("sha256") == local_hash
+                    matches = (
+                        latest_hash is not None
+                        and int(head.get("ContentLength", -1)) == latest_size
+                        and head.get("Metadata", {}).get("sha256") == latest_hash
                     )
-                except Exception:
-                    remote["latest_present"] = False
+                    remote["latest_present"] = bool(matches)
+                    remote["replication_status"] = "metadata_verified" if matches else "mismatch"
+                except Exception as exc:
+                    response = getattr(exc, "response", {})
+                    code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
+                    if code in {"404", "NoSuchKey", "NotFound"}:
+                        remote["latest_present"] = False
+                        remote["replication_status"] = "missing"
+                    else:
+                        remote["replication_status"] = "unavailable"
+            else:
+                remote["replication_status"] = "no_local_archive"
         except Exception:
             remote["connected"] = False
-    status = {}
+            remote["replication_status"] = "unavailable"
+
+    scheduler = {}
+    state_path_error = False
     status_path = BACKUP_DIR / "scheduler-status.json"
     try:
-        if status_path.is_file():
-            status = json.loads(status_path.read_text(encoding="utf-8"))
-            if not isinstance(status, dict):
-                status = {}
+        if status_path.is_file() and not status_path.is_symlink():
+            scheduler = json.loads(status_path.read_text(encoding="utf-8"))
+            if not isinstance(scheduler, dict):
+                scheduler = {}
+                state_path_error = True
     except (OSError, ValueError):
-        status = {"state_file_error": True}
-    interval = max(3600, int(os.getenv("OTA_BACKUP_INTERVAL_SECONDS", "86400")))
-    grace = max(0, int(os.getenv("OTA_BACKUP_OVERDUE_GRACE_SECONDS", "7200")))
-    last_success = status.get("last_success_at")
-    overdue = True
+        scheduler = {}
+        state_path_error = True
+
+    try:
+        interval = max(3600, int(os.getenv("OTA_BACKUP_INTERVAL_SECONDS", "86400")))
+        grace = max(0, int(os.getenv("OTA_BACKUP_OVERDUE_GRACE_SECONDS", "7200")))
+    except ValueError:
+        interval, grace = 86400, 7200
+
+    last_success = scheduler.get("last_success_at")
     age_seconds = None
+    overdue = True
     if last_success:
         try:
-            age_seconds = max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(last_success)).total_seconds())
+            last_success_time = datetime.fromisoformat(last_success)
+            if last_success_time.tzinfo is None:
+                last_success_time = last_success_time.replace(tzinfo=timezone.utc)
+            age_seconds = max(0, (datetime.now(timezone.utc) - last_success_time.astimezone(timezone.utc)).total_seconds())
             overdue = age_seconds > interval + grace
         except (TypeError, ValueError):
             overdue = True
+
+    consecutive_failures = scheduler.get("consecutive_failures", 0)
+    try:
+        consecutive_failures = max(0, int(consecutive_failures or 0))
+    except (TypeError, ValueError):
+        consecutive_failures = 0
+
+    if directory_error:
+        local_status = "unavailable"
+    elif not archives:
+        local_status = "missing"
+    elif local_integrity["status"] != "verified":
+        local_status = "integrity_error"
+    elif overdue or consecutive_failures:
+        local_status = "stale"
+    else:
+        local_status = "healthy"
+
     return {
-        "local": {"configured": True, "archive_count": len(archives), "latest": latest},
+        "overall_status": (
+            "unavailable" if directory_error or remote["replication_status"] == "unavailable"
+            else "degraded" if local_status != "healthy" or remote["replication_status"] in {"missing", "mismatch", "no_local_archive"}
+            else "healthy"
+        ),
+        "local": {
+            "configured": not directory_error,
+            "archive_count": len(archives),
+            "latest": latest,
+            "integrity": local_integrity,
+            "status": local_status,
+        },
         "remote": remote,
         "scheduler": {
-            "last_attempt_at": status.get("last_attempt_at"),
+            "last_attempt_at": scheduler.get("last_attempt_at"),
             "last_success_at": last_success,
-            "last_error": status.get("last_error"),
-            "consecutive_failures": int(status.get("consecutive_failures", 0) or 0),
-            "next_attempt_at": status.get("next_attempt_at"),
+            "last_error": scheduler.get("last_error"),
+            "consecutive_failures": consecutive_failures,
+            "next_attempt_at": scheduler.get("next_attempt_at"),
             "overdue": overdue,
             "age_seconds": int(age_seconds) if age_seconds is not None else None,
-            "alert_state": status.get("alert_state", "not_configured"),
-            "retention": {"mode": "generations", "daily": int(os.getenv("OTA_BACKUP_KEEP_DAILY", "7")), "weekly": int(os.getenv("OTA_BACKUP_KEEP_WEEKLY", "4")), "monthly": int(os.getenv("OTA_BACKUP_KEEP_MONTHLY", "12"))},
+            "state_file_error": state_path_error,
+            "alert_state": scheduler.get("alert_state", "not_configured"),
+            "retention": {
+                "mode": "generations",
+                "daily": int(os.getenv("OTA_BACKUP_KEEP_DAILY", "7")),
+                "weekly": int(os.getenv("OTA_BACKUP_KEEP_WEEKLY", "4")),
+                "monthly": int(os.getenv("OTA_BACKUP_KEEP_MONTHLY", "12")),
+            },
         },
     }
-
 
 
 def download_remote_backup(file_name: str, destination: Path) -> Path:
