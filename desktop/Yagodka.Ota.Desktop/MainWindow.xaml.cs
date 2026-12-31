@@ -214,7 +214,7 @@ public partial class MainWindow : Window
         _page = page;
         OverviewPage.Visibility = page == "Overview" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        BuildsPage.Visibility = page == "APK Registry" ? Visibility.Visible : Visibility.Collapsed;
+        BuildsPage.Visibility = page == "EXE Registry" ? Visibility.Visible : Visibility.Collapsed;
         ChannelsPage.Visibility = page == "Release Channels" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = page == "History & Audit" ? Visibility.Visible : Visibility.Collapsed;
         GitHubPage.Visibility = page == "GitHub Releases" ? Visibility.Visible : Visibility.Collapsed;
@@ -223,10 +223,10 @@ public partial class MainWindow : Window
         RolloutPage.Visibility = page == "Rollout Manager" ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = page == "Storage & Backups" ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = page;
-        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "APK Registry" => "Immutable, verified APK artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import APK artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "Security & MFA" => "Protect this administrator account with an authenticator app", "History & Audit" => "Administrative actions and publication history", "Settings" => "Local application preferences and connection configuration", _ => "Artifact storage and disaster recovery" };
+        PageSubtitle.Text = page switch { "Overview" => "Release infrastructure at a glance", "EXE Registry" => "Immutable, Authenticode-verified Windows EXE artifacts", "Release Channels" => "Publish and roll back release pointers", "GitHub Releases" => "Import Windows EXE artifacts from configured GitHub Releases", "Rollout Manager" => "Control staged deployment and monitor anonymous telemetry", "Administrators" => "Manage owner, admin and viewer access", "Security & MFA" => "Protect this administrator account with an authenticator app", "History & Audit" => "Administrative actions and publication history", "Settings" => "Local application preferences and connection configuration", _ => "Artifact storage and disaster recovery" };
     }
     private void Overview_Click(object sender, RoutedEventArgs e) => ShowPage("Overview");
-    private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("APK Registry");
+    private void Builds_Click(object sender, RoutedEventArgs e) => ShowPage("EXE Registry");
     private void Channels_Click(object sender, RoutedEventArgs e) => ShowPage("Release Channels");
     private void History_Click(object sender, RoutedEventArgs e) => ShowPage("History & Audit");
     private void Mfa_Click(object sender, RoutedEventArgs e)
@@ -427,11 +427,11 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("Viewer accounts can list backup archives but cannot verify them.");
         if (BackupsGrid.SelectedItem is not BackupArchiveDto archive)
             throw new InvalidOperationException("Select a backup archive first.");
-        if (MessageBox.Show(this, $"Verify archive {archive.Filename}? This reads the archive and checks its database/APK inventory and SHA-256 values.", "Verify backup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, $"Verify archive {archive.Filename}? This reads the archive and checks its database/EXE inventory and SHA-256 values.", "Verify backup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         var result = await _api.VerifyBackupAsync(archive.Filename);
         var count = result.TryGetProperty("build_count", out var bc) ? bc.ToString() : "n/a";
-        BackupVerifyLabel.Text = $"VERIFIED · {count} APK artifacts";
-        MessageBox.Show(this, $"Backup archive verified. APK artifacts: {count}.", "Backup verification", MessageBoxButton.OK, MessageBoxImage.Information);
+        BackupVerifyLabel.Text = $"VERIFIED · {count} Windows EXE artifacts";
+        MessageBox.Show(this, $"Backup archive verified. Windows EXE artifacts: {count}.", "Backup verification", MessageBoxButton.OK, MessageBoxImage.Information);
     });
 
     private async void PreflightBackup_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
@@ -448,7 +448,7 @@ public partial class MainWindow : Window
         {
             var format = archiveInfo.TryGetProperty("format", out var formatValue) ? formatValue.ToString() : "unknown";
             var count = archiveInfo.TryGetProperty("build_count", out var countValue) ? countValue.ToString() : "unknown";
-            lines.Add($"Archive: {format} · APKs: {count}");
+            lines.Add($"Archive: {format} · EXEs: {count}");
         }
         if (result.TryGetProperty("compatibility", out var compatibility))
         {
@@ -550,7 +550,7 @@ public partial class MainWindow : Window
         if (_api is null) return;
         var assets = await _api.GetGitHubAssetsAsync();
         GitHubAssetsGrid.ItemsSource = assets;
-        GitHubRepositoryLabel.Text = $"Repository: {_api.GitHubRepository} · {assets.Count} APK assets";
+        GitHubRepositoryLabel.Text = $"Repository: {_api.GitHubRepository} · {assets.Count} EXE assets";
         SetStatus($"Loaded GitHub assets at {DateTime.Now:T}");
     });
 
@@ -709,76 +709,3 @@ public partial class MainWindow : Window
 
 public sealed record BuildOption(string Id, string Display);
 
-public sealed class VariantPickerWindow : Window
-{
-    public string SelectedVariant { get; private set; } = "akane";
-
-    public VariantPickerWindow()
-    {
-        Title = "Import APK · Select variant";
-        Width = 410;
-        Height = 245;
-        MinWidth = 410;
-        MinHeight = 245;
-        ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromRgb(14, 8, 16));
-        Foreground = new System.Windows.Media.SolidColorBrush(
-            System.Windows.Media.Color.FromRgb(247, 239, 248));
-
-        var border = new Border
-        {
-            Margin = new Thickness(18),
-            Padding = new Thickness(22),
-            CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x66, 0xFF, 0x4D, 0xB8)),
-            Background = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(25, 16, 29))
-        };
-
-        var panel = new StackPanel();
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Choose APK variant",
-            FontSize = 19,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 5)
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = "The server will inspect the selected package before it enters the registry.",
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(182, 168, 186)),
-            Margin = new Thickness(0, 0, 0, 12)
-        });
-
-        var combo = new ComboBox
-        {
-            ItemsSource = new[] { "akane", "vk-stock" },
-            SelectedIndex = 0,
-            Margin = new Thickness(0, 0, 0, 14)
-        };
-        panel.Children.Add(combo);
-
-        var button = new Button
-        {
-            Content = "Continue",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            MinWidth = 120,
-            Padding = new Thickness(16, 9, 16, 9)
-        };
-        button.Click += (_, _) =>
-        {
-            if (combo.SelectedItem is not string variant) return;
-            SelectedVariant = variant;
-            DialogResult = true;
-        };
-        panel.Children.Add(button);
-        border.Child = panel;
-        Content = border;
-    }
-}
