@@ -105,6 +105,8 @@ public sealed class OtaApiClient : IDisposable
             return "Available";
         if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
             return "Unavailable";
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return "Not supported (update backend)";
         throw new HttpRequestException($"Readiness endpoint returned HTTP {(int)response.StatusCode}.");
     }
 
