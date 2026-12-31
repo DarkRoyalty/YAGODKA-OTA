@@ -76,7 +76,7 @@ internal static class UpdateManifestSecurity
         if (!CryptographicOperations.FixedTimeEquals(canonicalPayload, signedPayload))
             throw new CryptographicException("The signed bytes do not match the manifest payload.");
         var algorithm = SignatureAlgorithm.Ed25519;
-        using var pinnedKey = PublicKey.Import(algorithm, publicKey, KeyBlobFormat.RawPublicKey);
+        var pinnedKey = PublicKey.Import(algorithm, publicKey, KeyBlobFormat.RawPublicKey);
         if (!algorithm.Verify(pinnedKey, signedPayload, signature))
             throw new CryptographicException("The Ed25519 update manifest signature is invalid.");
 
