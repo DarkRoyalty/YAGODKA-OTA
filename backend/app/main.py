@@ -26,7 +26,7 @@ from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secr
 from app.upload_storage import artifact_info, commit_upload, create_upload_temp, delete_file, open_artifact
 from app.github_releases import GitHubIntegrationError, configuration as github_configuration, download_release_asset, list_releases
 from app.storage_status import status as storage_status
-from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, verify_backup
+from app.backup import BACKUP_DIR, acquire_shared_restore_lock, backup_status, preflight_restore, shared_restore_lock, verify_backup
 
 MAX_UPLOAD_BYTES = int(os.getenv("APK_MAX_UPLOAD_BYTES", "262144000"))
 UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -34,7 +34,8 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    initialize_database()
+    with shared_restore_lock():
+        initialize_database()
     yield
 
 
