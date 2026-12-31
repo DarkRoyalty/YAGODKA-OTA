@@ -18,7 +18,7 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Staged rollout: internal, 5%, 25%, 50%, 100%; pause/resume/rollback and anonymous telemetry.
 - Owner-only administrator role and account enable/disable management.
 - Self-service MFA enrollment and disable.
-- Audit history, storage status, backup scheduler status, backup archive listing, integrity verification and read-only restore preflight.
+- Audit history, storage status, backup scheduler status, backup archive listing, integrity verification, read-only restore preflight and full system-integrity diagnostics.
 - Backup recovery summary distinguishes healthy/degraded/unavailable states, checks the newest local archive's integrity, reports scheduler freshness and consecutive failures, and shows remote-vault replication metadata status without claiming a full remote read-back verification.
 - The Storage workspace's **Preflight restore** action checks the selected archive, `pg_restore` availability/version, target PostgreSQL reachability/version and existing APK object consistency. It is read-only and never starts a restore or modifies the target database/storage.
 - Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
@@ -40,7 +40,7 @@ Enter the HTTPS API base address and administrator credentials. The app remember
 
 The API's configured `OTA_ALLOWED_ORIGINS` must include the API origin used by this desktop client, because the native client sends that origin for the existing login/CSRF protections. For example, if the API is served at `https://ota.example.com`, include `https://ota.example.com` in the allowlist. Keep the API behind HTTPS. HTTP is accepted only for localhost development.
 
-The desktop backup archive browser requires the FastAPI endpoints `GET /api/v1/backups/archives`, `POST /api/v1/backups/verify` and `POST /api/v1/backups/preflight`. Deploy the matching backend update before using backup verification or restore preflight in the desktop app.
+The desktop Storage workspace also calls the administrator-authenticated `GET /api/v1/system/integrity` endpoint. It displays aggregate consistency results for channels, publications, rollouts, telemetry, audit history, administrator accounts, MFA decryptability and active sessions without exposing account identifiers or secrets. The backup archive browser requires `GET /api/v1/backups/archives`, `POST /api/v1/backups/verify` and `POST /api/v1/backups/preflight`. Deploy the matching backend update before using these diagnostics in the desktop app.
 
 ## Publish a single EXE
 
