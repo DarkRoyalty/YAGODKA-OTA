@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select, text
 
 from app.database import DATABASE_URL, SessionLocal, engine
 from app.models import (AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, Publication, RolloutState, RolloutTelemetry)
-from app.upload_storage import _decode_storage_key, _s3_client, open_artifact
+from app.upload_storage import _decode_storage_key, _s3_client, open_artifact, verify_artifact
 
 BACKUP_DIR = Path(os.getenv("OTA_BACKUP_DIR", "/var/lib/yagodka-ota/backups")).resolve()
 CHUNK = 1024 * 1024
@@ -767,6 +767,32 @@ def verify_restored_system() -> dict:
             "count": len(channels), "required": len(required_channels),
             "missing_required": len(missing_channels), "invalid_definitions": len(invalid_channels),
             "invalid_current_build_pointers": len(channel_pointer_errors),
+        }
+
+        artifact_missing = 0
+        artifact_size_mismatches = 0
+        artifact_hash_mismatches = 0
+        for build in builds.values():
+            artifact = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+            if not artifact["available"]:
+                artifact_missing += 1
+            else:
+                if not artifact["size_matches"]:
+                    artifact_size_mismatches += 1
+                if not artifact["sha256_matches"]:
+                    artifact_hash_mismatches += 1
+        if artifact_missing:
+            blockers.append("One or more registered APK artifacts are unavailable in storage.")
+        if artifact_size_mismatches:
+            blockers.append("One or more stored APK artifacts have an unexpected size.")
+        if artifact_hash_mismatches:
+            blockers.append("One or more stored APK artifacts do not match their registered SHA-256.")
+        checks["artifact_storage"] = {
+            "registered": len(builds),
+            "verified": len(builds) - artifact_missing - artifact_size_mismatches - artifact_hash_mismatches,
+            "missing_or_unavailable": artifact_missing,
+            "size_mismatches": artifact_size_mismatches,
+            "sha256_mismatches": artifact_hash_mismatches,
         }
 
         publication_errors = 0
