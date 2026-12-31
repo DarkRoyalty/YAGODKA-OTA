@@ -443,6 +443,15 @@ class PublishRequest(BaseModel):
     allow_non_increasing_version: bool = False
 
 
+def require_healthy_release_registry() -> None:
+    report = verify_restored_system()
+    if report["status"] == "blocked":
+        raise HTTPException(
+            status_code=409,
+            detail="Release operations are blocked because system integrity checks found critical inconsistencies. Review GET /api/v1/system/integrity.",
+        )
+
+
 @app.post("/api/v1/channels/{channel_id}/publish")
 def publish_build(channel_id: str, payload: PublishRequest,
                   user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)):
@@ -454,6 +463,7 @@ def publish_build(channel_id: str, payload: PublishRequest,
         raise HTTPException(status_code=404, detail="Build artifact not found")
     if build.variant != channel.variant:
         raise HTTPException(status_code=422, detail="Build variant does not match the selected channel")
+    require_healthy_release_registry()
     readiness = release_readiness(channel_id, payload.build_id, user, db)
     if not readiness["can_publish"]:
         failed = ", ".join(readiness["blocking_checks"])
@@ -546,6 +556,7 @@ def release_readiness(
 @app.post("/api/v1/channels/{channel_id}/rollback")
 def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
                      db: Session = Depends(get_db)):
+    require_healthy_release_registry()
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
