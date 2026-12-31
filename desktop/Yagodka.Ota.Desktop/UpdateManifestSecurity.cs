@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using NSec.Cryptography;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -128,7 +127,12 @@ internal static class UpdateManifestSecurity
             (downloadUri.Scheme != Uri.UriSchemeHttps && !(downloadUri.Scheme == Uri.UriSchemeHttp && downloadUri.IsLoopback)))
             throw new InvalidDataException("The update download URI is not on the configured API origin.");
 
-        var generatedAt = DateTimeOffset.Parse(RequiredString(payload, "generated_at"), System.Globalization.CultureInfo.InvariantCulture);
+        if (!DateTimeOffset.TryParse(
+                RequiredString(payload, "generated_at"),
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out var generatedAt))
+            throw new InvalidDataException("The update manifest timestamp is malformed.");
         var now = DateTimeOffset.UtcNow;
         if (generatedAt == default || generatedAt > now.AddMinutes(5))
             throw new InvalidDataException("The update manifest timestamp is invalid or in the future.");
