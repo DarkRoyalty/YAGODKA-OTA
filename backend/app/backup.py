@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.database import DATABASE_URL, SessionLocal, engine
 from app.models import Build
