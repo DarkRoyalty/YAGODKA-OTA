@@ -38,12 +38,16 @@ def _postgres_conninfo() -> str:
     return value
 
 
-def acquire_shared_restore_lock():
-    """Hold a transaction-scoped shared lock while an API write or backup job runs."""
+def acquire_shared_restore_lock(timeout_ms: int | None = None):
+    """Hold a transaction-scoped shared lock while API traffic or backup work runs."""
     import psycopg
     connection = psycopg.connect(_postgres_conninfo(), connect_timeout=15)
     try:
+        if timeout_ms is not None:
+            connection.execute("SELECT set_config('statement_timeout', %s, true)", (f"{max(1, timeout_ms)}ms",))
         connection.execute("SELECT pg_advisory_xact_lock_shared(%s)", (RESTORE_ADVISORY_LOCK_KEY,))
+        if timeout_ms is not None:
+            connection.execute("SELECT set_config('statement_timeout', '0', true)")
         return connection
     except Exception:
         connection.close()
