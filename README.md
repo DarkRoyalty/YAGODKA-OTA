@@ -64,7 +64,7 @@ The public update manifest is signed with Ed25519. The Windows Desktop client ve
 
 Configure the manifest key pair before distributing an updater-enabled Desktop build. Generate a fresh Ed25519 key pair offline; store only the base64 32-byte private seed in the backend environment variable OTA_MANIFEST_PRIVATE_KEY_B64, and store the matching base64 public key in the GitHub Actions repository variable OTA_MANIFEST_PUBLIC_KEY_B64. Set the same key identifier in backend OTA_MANIFEST_KEY_ID and GitHub variable OTA_MANIFEST_KEY_ID. Set the exact production code-signing certificate SHA-1 thumbprint in backend OTA_WINDOWS_PUBLISHER_THUMBPRINT and GitHub variable OTA_WINDOWS_PUBLISHER_THUMBPRINT. The public key and thumbprint are public trust pins, not secrets; the private manifest seed and code-signing PFX/password remain protected secrets. If any Desktop pin is missing, update checks fail closed. Changing a signing key requires a coordinated new Desktop build with the new public pin.
 
-The GitHub Actions Desktop build reads those three repository variables and embeds them in the binary. Authenticode PFX material is read only from protected GitHub Secrets. The Windows client does not silently install, execute or replace an update.
+The GitHub Actions Desktop build also reads OTA_BUILD_VERSION (a stable three-part version, increased for each release) and embeds the three trust pins in the binary. Authenticode PFX material is read only from protected GitHub Secrets. The Windows client does not silently install, execute or replace an update.
 
 ## Backup and recovery
 
