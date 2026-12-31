@@ -794,7 +794,7 @@ def verify_restored_system() -> dict:
             channel = channels.get(item.channel_id)
             build = builds.get(item.build_id)
             if (channel is None or build is None or channel.variant != build.variant
-                    or item.stage not in valid_stages or item.percent not in {0, 5, 25, 50, 100}
+                    or item.stage not in valid_stages or item.percent != valid_stages.get(item.stage)
                     or item.status not in {"active", "paused", "completed", "rolled_back"}):
                 rollout_errors += 1
             elif item.status != "rolled_back" and channel.current_build_id != item.build_id:
@@ -876,7 +876,11 @@ def verify_restored_system() -> dict:
         )
         if malformed_audit:
             warnings.append("Audit history contains entries with incomplete identifying fields.")
-        latest_audit = max((item.created_at for item in audit_events), default=None)
+        latest_audit = max(
+            (item.created_at.replace(tzinfo=timezone.utc) if item.created_at.tzinfo is None else item.created_at
+             for item in audit_events),
+            default=None,
+        )
         checks["audit_history"] = {
             "count": len(audit_events), "incomplete_entries": malformed_audit,
             "latest_event_at": latest_audit.isoformat() if latest_audit else None,
