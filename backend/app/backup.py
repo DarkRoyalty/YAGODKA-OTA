@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import contextmanager
 import os
 import re
 import shutil
@@ -21,6 +22,62 @@ from app.upload_storage import _decode_storage_key, _s3_client, open_artifact
 
 BACKUP_DIR = Path(os.getenv("OTA_BACKUP_DIR", "/var/lib/yagodka-ota/backups")).resolve()
 CHUNK = 1024 * 1024
+
+
+RESTORE_ADVISORY_LOCK_KEY = 0x5941474F444B41
+
+
+def _postgres_conninfo() -> str:
+    value = DATABASE_URL
+    if value.startswith("postgresql+psycopg://"):
+        return value.replace("postgresql+psycopg://", "postgresql://", 1)
+    if value.startswith("postgres://"):
+        return value.replace("postgres://", "postgresql://", 1)
+    if not value.startswith("postgresql://"):
+        raise RuntimeError("Restore maintenance locking requires PostgreSQL")
+    return value
+
+
+def acquire_shared_restore_lock():
+    """Hold a transaction-scoped shared lock while an API write or backup job runs."""
+    import psycopg
+    connection = psycopg.connect(_postgres_conninfo(), connect_timeout=15)
+    try:
+        connection.execute("SELECT pg_advisory_xact_lock_shared(%s)", (RESTORE_ADVISORY_LOCK_KEY,))
+        return connection
+    except Exception:
+        connection.close()
+        raise
+
+
+@contextmanager
+def shared_restore_lock():
+    connection = acquire_shared_restore_lock()
+    try:
+        yield
+    finally:
+        connection.close()
+
+
+@contextmanager
+def exclusive_restore_lock():
+    """Serialize a restore against API writes and scheduled backup snapshots."""
+    import psycopg
+    connection = psycopg.connect(_postgres_conninfo(), connect_timeout=15, autocommit=True)
+    acquired = False
+    try:
+        connection.execute("SET statement_timeout = '5min'")
+        connection.execute("SELECT pg_advisory_lock(%s)", (RESTORE_ADVISORY_LOCK_KEY,))
+        acquired = True
+        connection.execute("SET statement_timeout = 0")
+        yield
+    finally:
+        if acquired:
+            try:
+                connection.execute("SELECT pg_advisory_unlock(%s)", (RESTORE_ADVISORY_LOCK_KEY,))
+            except Exception:
+                pass
+        connection.close()
 
 
 def _sha_file(path: Path) -> tuple[str, int]:
