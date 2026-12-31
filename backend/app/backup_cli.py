@@ -4,7 +4,7 @@ import os
 import tarfile
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, create_backup, download_remote_backup, preflight_restore, replicate_backup, restore_backup, shared_restore_lock, verify_backup
+from app.backup import BACKUP_DIR, create_backup, download_remote_backup, preflight_restore, replicate_backup, restore_backup, shared_restore_lock, verify_backup, verify_restored_system
 
 
 def main() -> None:
@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("--download-remote", metavar="FILENAME", help="download and verify an archive from the remote S3 vault")
     parser.add_argument("--destination", default="", help="local path for a downloaded remote archive")
     parser.add_argument("--preflight", metavar="ARCHIVE", help="run read-only restore readiness checks")
+    parser.add_argument("--verify-system", action="store_true", help="audit restored channels, releases, rollout, audit and admin state")
     parser.add_argument("--restore", metavar="ARCHIVE", help="preview a database restore")
     parser.add_argument("--apply", action="store_true", help="perform the requested destructive restore")
     parser.add_argument("--confirm-restore", action="store_true", help="explicitly confirm database replacement")
@@ -38,6 +39,9 @@ def main() -> None:
         with shared_restore_lock():
             readiness = preflight_restore(Path(args.preflight))
         print(readiness)
+    elif args.verify_system:
+        with shared_restore_lock():
+            print(verify_restored_system())
     elif args.restore:
         archive_path = Path(args.restore).resolve()
         if args.apply:
