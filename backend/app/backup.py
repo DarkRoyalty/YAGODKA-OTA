@@ -762,6 +762,7 @@ def verify_restored_system() -> dict:
             item.id for item in windows_channels.values()
             if item.current_build_id is not None and (
                 item.current_build_id not in builds or builds[item.current_build_id].variant != item.variant
+                or builds[item.current_build_id].artifact_kind != "windows-exe"
             )
         ]
         if channel_pointer_errors:
@@ -821,7 +822,7 @@ def verify_restored_system() -> dict:
             previous_exists = item.previous_build_id is None or item.previous_build_id in builds
             if channel is None or build is None or not previous_exists:
                 publication_errors += 1
-            elif build.variant != channel.variant:
+            elif build.variant != channel.variant or build.artifact_kind != "windows-exe":
                 publication_errors += 1
         if publication_errors:
             blockers.append("Publication history contains missing or cross-variant references.")
@@ -837,6 +838,7 @@ def verify_restored_system() -> dict:
             channel = channels.get(item.channel_id)
             build = builds.get(item.build_id)
             if (channel is None or build is None or channel.variant != build.variant
+                    or build.artifact_kind != "windows-exe"
                     or item.stage not in valid_stages or item.percent != valid_stages.get(item.stage)
                     or item.status not in {"active", "paused", "completed", "rolled_back"}):
                 rollout_errors += 1
@@ -862,6 +864,7 @@ def verify_restored_system() -> dict:
             .outerjoin(Build, RolloutTelemetry.artifact_id == Build.id)
             .where(ChannelRecord.variant == "windows-x64", or_(
                 Build.id.is_(None), ChannelRecord.variant != Build.variant,
+                Build.artifact_kind != "windows-exe",
                 RolloutTelemetry.event.notin_(("downloaded", "installed", "failed")),
             ))
         ) or 0
