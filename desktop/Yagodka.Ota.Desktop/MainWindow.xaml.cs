@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         GitHubChannelCombo.ItemsSource = null;
         AdminsNavButton.Visibility = Visibility.Collapsed;
         VerifyBackupButton.Visibility = Visibility.Collapsed;
+        PreflightBackupButton.Visibility = Visibility.Collapsed;
         ImportApkButton.Visibility = Visibility.Collapsed;
         PublishButton.Visibility = Visibility.Collapsed;
         RollbackChannelButton.Visibility = Visibility.Collapsed;
@@ -174,6 +175,7 @@ public partial class MainWindow : Window
         var canMutateReleases = _api.Identity?.Role is "owner" or "admin";
         AdminsNavButton.Visibility = _api.Identity?.Role == "owner" ? Visibility.Visible : Visibility.Collapsed;
         VerifyBackupButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
+        PreflightBackupButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         ImportApkButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         PublishButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
         RollbackChannelButton.Visibility = canMutateReleases ? Visibility.Visible : Visibility.Collapsed;
@@ -403,6 +405,49 @@ public partial class MainWindow : Window
         var count = result.TryGetProperty("build_count", out var bc) ? bc.ToString() : "n/a";
         BackupVerifyLabel.Text = $"VERIFIED · {count} APK artifacts";
         MessageBox.Show(this, $"Backup archive verified. APK artifacts: {count}.", "Backup verification", MessageBoxButton.OK, MessageBoxImage.Information);
+    });
+
+    private async void PreflightBackup_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
+    {
+        var api = RequireReleaseManager();
+        if (BackupsGrid.SelectedItem is not BackupArchiveDto archive)
+            throw new InvalidOperationException("Select a backup archive first.");
+        if (MessageBox.Show(this, $"Run read-only restore preflight for {archive.Filename}? No database or artifact data will be changed.", "Restore preflight", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var result = await api.PreflightBackupRestoreAsync(archive.Filename);
+        var status = result.TryGetProperty("status", out var statusValue) ? statusValue.ToString().ToUpperInvariant() : "UNKNOWN";
+        var lines = new List<string> { $"RESTORE PREFLIGHT: {status}", "Read-only inspection · no changes performed" };
+        if (result.TryGetProperty("archive", out var archiveInfo))
+        {
+            var format = archiveInfo.TryGetProperty("format", out var formatValue) ? formatValue.ToString() : "unknown";
+            var count = archiveInfo.TryGetProperty("build_count", out var countValue) ? countValue.ToString() : "unknown";
+            lines.Add($"Archive: {format} · APKs: {count}");
+        }
+        if (result.TryGetProperty("compatibility", out var compatibility))
+        {
+            var restoreTool = compatibility.TryGetProperty("pg_restore", out var toolValue) ? toolValue.ToString() : "unknown";
+            var target = compatibility.TryGetProperty("target_server_version", out var targetValue) ? targetValue.ToString() : "unknown";
+            var database = compatibility.TryGetProperty("target_database", out var databaseValue) ? databaseValue.ToString() : "unknown";
+            lines.Add($"PostgreSQL: {database} · Target: {target}");
+            lines.Add($"Restore tool: {restoreTool}");
+        }
+        if (result.TryGetProperty("artifact_storage", out var storage))
+        {
+            var present = storage.TryGetProperty("present_verified", out var presentValue) ? presentValue.ToString() : "0";
+            var missing = storage.TryGetProperty("missing_will_be_restored", out var missingValue) ? missingValue.ToString() : "0";
+            lines.Add($"Artifacts: {present} already verified · {missing} would need restoration");
+        }
+        foreach (var section in new[] { "blockers", "warnings" })
+        {
+            if (!result.TryGetProperty(section, out var entries) || entries.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            foreach (var entry in entries.EnumerateArray())
+                if (entry.ValueKind == System.Text.Json.JsonValueKind.String)
+                    lines.Add($"{(section == "blockers" ? "BLOCKER" : "WARNING")}: {entry.GetString()}");
+        }
+        var report = string.Join(Environment.NewLine, lines);
+        BackupVerifyLabel.Text = $"Preflight: {status}";
+        MessageBox.Show(this, report, "YAGODKA OTA · Restore preflight", MessageBoxButton.OK,
+            status == "BLOCKED" ? MessageBoxImage.Warning : MessageBoxImage.Information);
     });
 
     private async void MfaEnroll_Click(object sender, RoutedEventArgs e) => await RunBusy(async () =>
