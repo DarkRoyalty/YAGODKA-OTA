@@ -219,13 +219,17 @@ def verify_artifact(
         authenticode_valid = None
         publisher_matches = None
         if is_exe and size_matches and hash_matches:
-            from app.windows_exe_inspector import inspect_windows_exe
-            metadata = inspect_windows_exe(inspect_path or temp_path)
-            authenticode_valid = True
-            publisher_matches = (
-                expected_publisher_thumbprint is not None
-                and metadata.publisher_thumbprint == expected_publisher_thumbprint
-            )
+            try:
+                from app.windows_exe_inspector import inspect_windows_exe
+                metadata = inspect_windows_exe(inspect_path or temp_path)
+                authenticode_valid = True
+                publisher_matches = (
+                    expected_publisher_thumbprint is not None
+                    and metadata.publisher_thumbprint == expected_publisher_thumbprint
+                )
+            except Exception:
+                authenticode_valid = False
+                publisher_matches = False
         return {
             "available": True,
             "size_matches": size_matches,
