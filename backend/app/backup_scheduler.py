@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.backup import BACKUP_DIR, _backup_s3_client, _sha_file, create_backup, replicate_backup, verify_backup
+from app.backup import BACKUP_DIR, _backup_s3_client, _sha_file, create_backup, replicate_backup, shared_restore_lock, verify_backup
 
 
 def _now() -> str:
@@ -106,19 +106,20 @@ def main() -> None:
         state.update({"last_attempt_at": attempted_at, "next_attempt_at": None, "retention": retention})
         _write_status(state)
         try:
-            path = create_backup()
-            report = verify_backup(path)
-            remote_report = None
-            if os.getenv("OTA_BACKUP_S3_BUCKET", "").strip():
-                remote_report = replicate_backup(path)
-            pruning = _prune_generations()
-            state.update({
-                "last_success_at": _now(), "last_archive": path.name, "last_error": None,
-                "consecutive_failures": 0, "last_verified_files": report["verified_files"],
-                "remote_replicated": bool(remote_report), "retention_result": pruning,
-                "alert_state": "healthy" if os.getenv("OTA_BACKUP_ALERT_WEBHOOK_URL", "").strip() else "not_configured",
-            })
-            print(f"Scheduled backup complete: {path.name}; verified={report['verified_files']}; remote={bool(remote_report)}; pruned={len(pruning['deleted'])}", flush=True)
+            with shared_restore_lock():
+                path = create_backup()
+                report = verify_backup(path)
+                remote_report = None
+                if os.getenv("OTA_BACKUP_S3_BUCKET", "").strip():
+                    remote_report = replicate_backup(path)
+                pruning = _prune_generations()
+                state.update({
+                    "last_success_at": _now(), "last_archive": path.name, "last_error": None,
+                    "consecutive_failures": 0, "last_verified_files": report["verified_files"],
+                    "remote_replicated": bool(remote_report), "retention_result": pruning,
+                    "alert_state": "healthy" if os.getenv("OTA_BACKUP_ALERT_WEBHOOK_URL", "").strip() else "not_configured",
+                })
+                print(f"Scheduled backup complete: {path.name}; verified={report['verified_files']}; remote={bool(remote_report)}; pruned={len(pruning['deleted'])}", flush=True)
             delay = interval
         except Exception as exc:
             failures = int(state.get("consecutive_failures", 0)) + 1
