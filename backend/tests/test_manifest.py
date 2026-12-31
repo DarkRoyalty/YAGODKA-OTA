@@ -9,7 +9,7 @@ from app.database import SessionLocal, engine, initialize_database
 from app import main as main_module
 from app.main import app
 from app.manifest_signing import canonical_manifest, verify_manifest_signature
-from app.models import Base, Build, ChannelRecord, Publication
+from app.models import Base, Build, ChannelRecord, Publication, RolloutState
 
 Base.metadata.create_all(bind=engine)
 initialize_database()
@@ -94,6 +94,17 @@ def test_signed_manifest_and_immutable_download(tmp_path, monkeypatch):
         assert download.status_code == 200
         assert download.content == artifact_bytes
         assert "immutable" in download.headers["cache-control"]
+
+        with SessionLocal() as db:
+            db.add(RolloutState(
+                channel_id="stable-windows-x64",
+                build_id="00000000-0000-0000-0000-000000000001",
+                stage="internal", percent=0, status="active",
+                updated_by="test", cohort_salt="test-cohort",
+            ))
+            db.commit()
+        staged_download = client.get(envelope["payload"]["download_path"])
+        assert staged_download.status_code == 409
 
         unpublished = client.get("/api/v1/artifacts/00000000-0000-0000-0000-000000000002/download")
         assert unpublished.status_code == 404
