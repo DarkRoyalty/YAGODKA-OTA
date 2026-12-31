@@ -9,15 +9,16 @@ import hmac
 import secrets
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.apk_inspector import inspect_apk, verify_apk_signature
 from app.auth import current_admin, login_admin, logout_admin, require_admin, require_csrf, require_origin, _digest
-from app.database import get_db, initialize_database
+from app.database import engine, get_db, initialize_database
 from app.models import AdminSession, AdminUser, AuditEvent, Build, ChannelRecord, LoginRateLimit, Publication, RolloutState, RolloutTelemetry
 from app.manifest_signing import sign_manifest
 from app.mfa import encrypt_totp_secret, decrypt_totp_secret, generate_totp_secret, make_totp_uri, verify_totp
@@ -103,7 +104,32 @@ class AdminAccountUpdate(BaseModel):
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    """Backward-compatible liveness endpoint; it does not assert dependency health."""
     return {"status": "ok", "service": "yagodka-ota-api"}
+
+
+@app.get("/health/live")
+def health_live() -> dict[str, str]:
+    """Process liveness probe. Keep this independent from external dependencies."""
+    return {"status": "ok", "service": "yagodka-ota-api"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    """Readiness probe: report ready only when the configured database responds."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "checks": {"database": "unavailable"}},
+            headers={"Cache-Control": "no-store"},
+        )
+    return JSONResponse(
+        content={"status": "ready", "checks": {"database": "ok"}},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/v1/auth/login")
