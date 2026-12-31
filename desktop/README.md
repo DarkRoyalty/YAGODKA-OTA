@@ -18,8 +18,9 @@ Native Windows administration client for the YAGODKA OTA control plane. This is 
 - Staged rollout: internal, 5%, 25%, 50%, 100%; pause/resume/rollback and anonymous telemetry.
 - Owner-only administrator role and account enable/disable management.
 - Self-service MFA enrollment and disable.
-- Audit history, storage status, backup scheduler status, backup archive listing and integrity verification.
+- Audit history, storage status, backup scheduler status, backup archive listing, integrity verification and read-only restore preflight.
 - Backup recovery summary distinguishes healthy/degraded/unavailable states, checks the newest local archive's integrity, reports scheduler freshness and consecutive failures, and shows remote-vault replication metadata status without claiming a full remote read-back verification.
+- The Storage workspace's **Preflight restore** action checks the selected archive, `pg_restore` availability/version, target PostgreSQL reachability/version and existing APK object consistency. It is read-only and never starts a restore or modifies the target database/storage.
 - Windows notification-area icon: minimize-to-tray, reopen, refresh, explicit exit, and notifications for APK imports, release publication and rollout actions.
 - Connection diagnostics against the existing public `/api/v1/meta` endpoint and `/health/ready`, including API version, server clock, database reachability and measured response time.
 - Artifact storage diagnostics show provider status, connectivity, verified local write capability, APK count, stored bytes, free disk space and volume utilization. For S3, the client explicitly shows write capability as unknown because a read-only bucket reachability probe cannot prove upload permissions.
@@ -39,7 +40,7 @@ Enter the HTTPS API base address and administrator credentials. The app remember
 
 The API's configured `OTA_ALLOWED_ORIGINS` must include the API origin used by this desktop client, because the native client sends that origin for the existing login/CSRF protections. For example, if the API is served at `https://ota.example.com`, include `https://ota.example.com` in the allowlist. Keep the API behind HTTPS. HTTP is accepted only for localhost development.
 
-The desktop backup archive browser requires the updated FastAPI backend endpoints `GET /api/v1/backups/archives` and `POST /api/v1/backups/verify`. Deploy the backend update before using backup verification in the desktop app.
+The desktop backup archive browser requires the FastAPI endpoints `GET /api/v1/backups/archives`, `POST /api/v1/backups/verify` and `POST /api/v1/backups/preflight`. Deploy the matching backend update before using backup verification or restore preflight in the desktop app.
 
 ## Publish a single EXE
 
@@ -64,8 +65,8 @@ The desktop client never embeds database credentials, GitHub tokens, S3 keys, AP
 
 The desktop UI mirrors the backend role boundaries and keeps server-side authorization authoritative:
 
-- **Viewer** can inspect release/build data, rollout status, audit history, storage and backup archive listings. Import, publish, rollback, rollout mutation and backup verification controls are hidden; the corresponding action handlers also reject viewer access.
-- **Admin** can operate release and rollout workflows and verify backup archives, but cannot manage administrator accounts.
+- **Viewer** can inspect release/build data, rollout status, audit history, storage and backup archive listings. Import, publish, rollback, rollout mutation, backup verification and restore preflight controls are hidden; the corresponding action handlers also reject viewer access.
+- **Admin** can operate release and rollout workflows and verify backup archives and run read-only restore preflight, but cannot manage administrator accounts.
 - **Owner** has the administrator-management page in addition to admin capabilities.
 
 Hiding a control is only a usability measure. The API must continue enforcing every permission independently; the desktop client never treats UI visibility as an authorization boundary.
