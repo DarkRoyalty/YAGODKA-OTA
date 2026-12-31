@@ -407,6 +407,9 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     build = db.get(Build, build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Artifact not found")
+    integrity = verify_artifact(build.storage_key, build.sha256, build.size_bytes)
+    if not integrity["available"] or not integrity["size_matches"] or not integrity["sha256_matches"]:
+        raise HTTPException(status_code=503, detail="Artifact failed storage integrity verification")
     try:
         provider, source, size = open_artifact(build.storage_key)
     except FileNotFoundError as exc:
@@ -556,7 +559,6 @@ def release_readiness(
 @app.post("/api/v1/channels/{channel_id}/rollback")
 def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
                      db: Session = Depends(get_db)):
-    require_healthy_release_registry()
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
@@ -573,6 +575,9 @@ def rollback_channel(channel_id: str, user: AdminUser = Depends(require_admin),
         raise HTTPException(status_code=409, detail="Previous artifact is no longer available")
     if target.variant != channel.variant:
         raise HTTPException(status_code=409, detail="Previous artifact does not match channel variant")
+    target_integrity = verify_artifact(target.storage_key, target.sha256, target.size_bytes)
+    if not target_integrity["available"] or not target_integrity["size_matches"] or not target_integrity["sha256_matches"]:
+        raise HTTPException(status_code=409, detail="Rollback target failed APK storage integrity verification")
     publication = Publication(
         id=str(uuid.uuid4()), channel_id=channel.id, build_id=target.id,
         previous_build_id=current, published_by=user.username,
@@ -630,6 +635,7 @@ def get_channel_rollout(channel_id: str, _: AdminUser = Depends(current_admin), 
 @app.post("/api/v1/channels/{channel_id}/rollout/start")
 def start_channel_rollout(channel_id: str, payload: PublishRequest,
                           user: AdminUser = Depends(require_admin), db: Session = Depends(get_db)):
+    require_healthy_release_registry()
     channel = db.get(ChannelRecord, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Release channel not found")
@@ -659,6 +665,7 @@ def start_channel_rollout(channel_id: str, payload: PublishRequest,
 @app.post("/api/v1/channels/{channel_id}/rollout/advance")
 def advance_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
                             db: Session = Depends(get_db)):
+    require_healthy_release_registry()
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
     if channel is None or state is None:
         raise HTTPException(status_code=404, detail="Rollout not found")
@@ -696,6 +703,7 @@ def pause_channel_rollout(channel_id: str, user: AdminUser = Depends(require_adm
 @app.post("/api/v1/channels/{channel_id}/rollout/resume")
 def resume_channel_rollout(channel_id: str, user: AdminUser = Depends(require_admin),
                            db: Session = Depends(get_db)):
+    require_healthy_release_registry()
     channel, state = db.get(ChannelRecord, channel_id), db.get(RolloutState, channel_id)
     if channel is None or state is None:
         raise HTTPException(status_code=404, detail="Rollout not found")
