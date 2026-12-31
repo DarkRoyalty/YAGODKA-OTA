@@ -53,7 +53,7 @@ Or run the equivalent command:
 dotnet publish .\desktop\Yagodka.Ota.Desktop\Yagodka.Ota.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
 
-The self-contained executable is produced under `desktop\artifacts\win-x64\YAGODKA OTA.exe` when using the script. GitHub Actions also creates a downloadable Windows x64 build artifact when desktop sources change on `main`.
+The self-contained executable is produced under `desktop\artifacts\win-x64\YAGODKA OTA.exe` when using the script. The `Windows Desktop Build` GitHub Actions workflow builds both the self-contained EXE and the per-user Inno Setup installer when desktop sources change on `main`, then publishes them together as the `YAGODKA-OTA-Windows-x64` workflow artifact. CI artifacts are unsigned unless protected signing secrets are explicitly configured in a future signing-enabled workflow; do not treat an unsigned CI artifact as a trusted production release.
 
 The desktop client never embeds database credentials, GitHub tokens, S3 keys, APK signing keys or manifest private keys. Those remain on the server. Password and TOTP are not persisted. The API session is held in an in-memory cookie container and is revoked on sign-out.
 
