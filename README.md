@@ -53,7 +53,7 @@ These endpoints do not replace backup verification, artifact-storage checks, or 
 - The latest local archive is checked against its embedded manifest and SHA-256 descriptors. A corrupt or unreadable archive is reported as an integrity error.
 - Remote replication status distinguishes an unavailable vault, a missing latest archive, a metadata mismatch and a size/SHA-256 metadata match. The latter is explicitly a metadata check; it is not a full download-and-rehash of the remote object.
 - Scheduler error details are not returned by the status API; only the presence of a recent error is exposed, so command output or credentials cannot leak into the desktop summary.
-- `POST /api/v1/backups/verify` remains the explicit full archive verification action. Backup restore remains a server-side CLI operation.
+- `POST /api/v1/backups/verify` remains the explicit full archive verification action. `GET /api/v1/system/integrity` returns a read-only consistency audit for channels, publications, rollouts, telemetry, audit history, administrator accounts, MFA decryptability and active sessions. Backup restore remains a server-side CLI operation.
 
 
 ## Artifact storage diagnostics
@@ -246,6 +246,9 @@ docker compose exec backup python -m app.backup_cli --verify /var/lib/yagodka-ot
 # Run a read-only restore readiness report (checks pg_restore, target PostgreSQL and APK storage)
 docker compose --profile maintenance run --rm restore --preflight /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
 
+# Audit the live restored system without changing any data
+docker compose exec api python -m app.backup_cli --verify-system
+
 # Preview restore (does not change the database)
 docker compose --profile maintenance run --rm restore --restore /var/lib/yagodka-ota/backups/yagodka-ota-YYYYMMDDTHHMMSSZ.tar
 ```
@@ -303,4 +306,4 @@ docker compose --profile maintenance run --rm -e OTA_RESTORE_ACK=I_UNDERSTAND_DA
 
 ```
 
-The restore process creates a pre-restore backup before replacing PostgreSQL. If a separate remote vault is configured, keep the backup worker's S3 credentials scoped to the backup bucket and the artifact storage credentials scoped to the artifact bucket. The backup status endpoint and Storage dashboard show whether the newest local archive has a matching remote object.
+After PostgreSQL and APK registry verification, the restore process runs the read-only system integrity audit and includes its `healthy`, `warning` or `blocked` result in the CLI report. The same audit is available through `GET /api/v1/system/integrity` and the Desktop Storage workspace's **Audit system integrity** action. It checks all four required channels, channel-to-build pointers, publication history, rollout state and telemetry references, audit-history completeness, enabled owner availability, administrator credential metadata, MFA-secret decryptability and active session references. It reports counts and issue categories only; it never exposes usernames, password hashes, session tokens or MFA material, and never modifies or repairs data. You can rerun it independently with `python -m app.backup_cli --verify-system`. If a separate remote vault is configured, keep the backup worker's S3 credentials scoped to the backup bucket and the artifact storage credentials scoped to the artifact bucket. The backup status endpoint and Storage dashboard show whether the newest local archive has a matching remote object.
