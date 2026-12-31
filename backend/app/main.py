@@ -429,7 +429,7 @@ def download_artifact(build_id: str, db: Session = Depends(get_db)):
     downloadable = False
     for channel in published_channels:
         rollout = db.get(RolloutState, channel.id)
-        if rollout is None or rollout.build_id != build.id or rollout.status in {"not_started", "completed"}:
+        if rollout is None or rollout.build_id != build.id or rollout.status == "completed":
             downloadable = True
             break
     if not downloadable:
