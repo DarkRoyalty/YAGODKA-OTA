@@ -186,6 +186,9 @@ def verify_artifact(
     expected_sha256: str,
     expected_size: int,
     expected_publisher_thumbprint: str | None = None,
+    expected_product_name: str | None = None,
+    expected_version_name: str | None = None,
+    expected_version_code: int | None = None,
 ) -> dict:
     """Stream-check immutable bytes and verify Authenticode against the exact hashed EXE copy."""
     digest = hashlib.sha256()
@@ -223,6 +226,8 @@ def verify_artifact(
         size_matches = size == expected_size and reported_size == expected_size
         authenticode_valid = None
         publisher_matches = None
+        product_matches = None
+        version_matches = None
         if is_exe and size_matches and hash_matches:
             try:
                 from app.windows_exe_inspector import inspect_windows_exe
@@ -232,21 +237,30 @@ def verify_artifact(
                     expected_publisher_thumbprint is not None
                     and metadata.publisher_thumbprint == expected_publisher_thumbprint
                 )
+                product_matches = expected_product_name is not None and metadata.product_name == expected_product_name
+                version_matches = (
+                    expected_version_name is not None and metadata.version_name == expected_version_name
+                    and expected_version_code is not None and metadata.version_code == expected_version_code
+                )
             except Exception:
                 authenticode_valid = False
                 publisher_matches = False
+                product_matches = False
+                version_matches = False
         return {
             "available": True,
             "size_matches": size_matches,
             "sha256_matches": hash_matches,
             "authenticode_valid": authenticode_valid,
             "publisher_matches": publisher_matches,
+            "product_matches": product_matches,
+            "version_matches": version_matches,
             "actual_size_bytes": size,
         }
     except FileNotFoundError:
         return {
             "available": False, "size_matches": False, "sha256_matches": False,
-            "authenticode_valid": False, "publisher_matches": False, "actual_size_bytes": None,
+            "authenticode_valid": False, "publisher_matches": False, "product_matches": False, "version_matches": False, "actual_size_bytes": None,
         }
     except Exception:
         return {
