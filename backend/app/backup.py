@@ -315,17 +315,26 @@ def preflight_restore(path: Path) -> dict:
         storage_providers: set[str] = set()
         s3_client = None
         s3_bucket = None
+        local_storage_checked = False
         for item in manifest["build_registry"]:
             try:
                 provider, key = _decode_storage_key(item["storage_key"])
                 storage_providers.add(provider)
                 if provider == "local":
                     root = Path(os.getenv("APK_STORAGE_DIR", "./private-apk-storage")).resolve()
-                    target = (root / key).resolve()
-                    target.relative_to(root)
-                    if target.is_symlink():
+                    if not local_storage_checked:
+                        ancestor = root
+                        while not ancestor.exists() and ancestor.parent != ancestor:
+                            ancestor = ancestor.parent
+                        if not ancestor.is_dir() or not os.access(ancestor, os.W_OK):
+                            blockers.append("The local artifact storage location is not writable.")
+                        local_storage_checked = True
+                    raw_target = root / key
+                    if raw_target.is_symlink():
                         blockers.append("An existing local artifact path is a symbolic link.")
                         continue
+                    target = raw_target.resolve()
+                    target.relative_to(root)
                     if not target.exists():
                         artifact_counts["missing_will_be_restored"] += 1
                         continue
